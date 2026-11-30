@@ -46,6 +46,7 @@ import CityInput from '../../components/CityInput';
 import PostalCodeInput from '../../components/PostalCodeInput';
 import PaymentForm from './PaymentForm';
 import SecurePaymentBadges from '../../components/checkout/SecurePaymentBadges';
+import { PayPalScriptProvider, PayPalButtons } from '@paypal/react-paypal-js';
 import Price from '../../components/ui/Price';
 import StoreBankDetailsCard from '../../components/StoreBankDetailsCard';
 import api from '../../api';
@@ -1162,6 +1163,7 @@ export default function CheckoutPage({
 
   const [paymentMethod, setPaymentMethod] = useState('payfast');
   const [createdOrderId, setCreatedOrderId] = useState(null);
+  const activeOrderIdRef = useRef(null);
   const [createdOrderDepositRef, setCreatedOrderDepositRef] = useState(null);
   const [createdOrderGuestToken, setCreatedOrderGuestToken] = useState(null);
   const [createdOrderCustomerName, setCreatedOrderCustomerName] = useState('');
@@ -1171,6 +1173,96 @@ export default function CheckoutPage({
   const [isGift, setIsGift] = useState(false);
   const [giftRecipientName, setGiftRecipientName] = useState('');
   const [giftMessage, setGiftMessage] = useState('');
+
+  // Build unified order payload for all payment methods
+  const buildOrderData = (overridePaymentMethod) => {
+    const phoneDetails = getCheckoutPhone(formData.phone, formData.phoneCountry);
+    const isGuest = !user;
+    const guestName = (formData.fullName || `${formData.firstName || ''} ${formData.lastName || ''}`).trim() || 'Valued Customer';
+    const effectivePostnetBranch = preferredPostnetStore || selectedPostnetBranch;
+
+    const isLockerOrder = deliveryPreference === 'pudo' || Boolean(preferredLocker);
+    const isPickupOrder = deliveryPreference === 'postnet' || (quote?.shipments || []).some(
+      shp => shp.selectedCourier?.deliveryType === 'pickup' || (shp.selectedCourier?.serviceLevel || '').toLowerCase().includes('collection')
+    );
+
+    const normalizedShipments = (quote?.shipments || []).map((shp) => {
+      const isShpPickup = shp.selectedCourier?.deliveryType === 'pickup' || (shp.selectedCourier?.serviceLevel || '').toLowerCase().includes('collection');
+      return {
+        ...shp,
+        selectedPickupStore: (isShpPickup || isPickupOrder)
+          ? (shp.selectedPickupStore || effectivePostnetBranch || null)
+          : null,
+        selectedLocker: isLockerOrder
+          ? (shp.selectedLocker || preferredLocker || null)
+          : null
+      };
+    });
+
+    const chosenPaymentMethod = overridePaymentMethod || (
+      paymentMethod === 'payfast' ? 'PayFast' : paymentMethod === 'paypal' ? 'PayPal' : 'Bank Transfer'
+    );
+
+    return {
+      quote: {
+        ...quote,
+        selectedLocker: isLockerOrder ? preferredLocker : null,
+        selectedPostnetStore: isPickupOrder ? effectivePostnetBranch : null,
+        shipments: normalizedShipments
+      },
+      isGuest,
+      guestEmail: formData.email,
+      guestName: guestName,
+      guestPhone: phoneDetails?.phone || formData.phone,
+      isAgeConfirmed: isAgeConfirmed,
+      guestKyc: isGuest ? {
+        idType: guestIdType,
+        idNumber: guestIdNumber.trim(),
+        dateOfBirth: guestDob,
+        documentUrl: guestDocumentUrl
+      } : (guestDocumentUrl ? {
+        idType: guestIdType,
+        idNumber: guestIdNumber.trim(),
+        dateOfBirth: guestDob,
+        documentUrl: guestDocumentUrl
+      } : undefined),
+      shippingAddress: {
+        name: guestName,
+        fullName: guestName,
+        firstName: formData.firstName || guestName.split(' ')[0] || '',
+        lastName: formData.lastName || guestName.split(' ').slice(1).join(' ') || '',
+        email: formData.email,
+        address: isLockerOrder && preferredLocker
+          ? preferredLocker.address
+          : isPickupOrder && effectivePostnetBranch
+          ? effectivePostnetBranch.address
+          : formData.address,
+        city: (isLockerOrder && preferredLocker?.city) || formData.city,
+        postalCode: (isLockerOrder && preferredLocker?.postalCode) || formData.postalCode,
+        country: formData.country,
+        ...(phoneDetails || {})
+      },
+      deliveryPreference: isLockerOrder ? 'pudo' : isPickupOrder ? 'postnet' : 'home',
+      selectedLocker: isLockerOrder ? preferredLocker : null,
+      selectedPostnetStore: isPickupOrder ? effectivePostnetBranch : null,
+      preferredPostnetStore: isPickupOrder ? effectivePostnetBranch : null,
+      paymentMethod: chosenPaymentMethod,
+      couponCode: appliedCoupon?.coupon?.code || null,
+      couponDiscount: couponDiscount > 0 ? couponDiscount : 0,
+      isGift,
+      giftRecipientName,
+      giftMessage,
+      applyRewards,
+      useSuperCoins,
+      transitInsurance: {
+        optIn: transitInsuranceOptIn,
+        ratePct: transitInsuranceRatePct,
+        amount: transitInsuranceAmount
+      },
+      requiresInsurance: transitInsuranceOptIn,
+      commercialInvoiceAcknowledged: Boolean(commercialInvoiceAcknowledged)
+    };
+  };
 
   // Submit Final Order
   const handlePlaceOrder = async (e) => {
@@ -1197,88 +1289,7 @@ export default function CheckoutPage({
     setLoading(true);
 
     try {
-      const isGuest = !user;
-      const guestName = (formData.fullName || `${formData.firstName || ''} ${formData.lastName || ''}`).trim() || 'Valued Customer';
-      const effectivePostnetBranch = preferredPostnetStore || selectedPostnetBranch;
-
-      const isLockerOrder = deliveryPreference === 'pudo' || Boolean(preferredLocker);
-      const isPickupOrder = deliveryPreference === 'postnet' || (quote.shipments || []).some(
-        shp => shp.selectedCourier?.deliveryType === 'pickup' || (shp.selectedCourier?.serviceLevel || '').toLowerCase().includes('collection')
-      );
-
-      const normalizedShipments = (quote.shipments || []).map((shp) => {
-        const isShpPickup = shp.selectedCourier?.deliveryType === 'pickup' || (shp.selectedCourier?.serviceLevel || '').toLowerCase().includes('collection');
-        return {
-          ...shp,
-          selectedPickupStore: (isShpPickup || isPickupOrder)
-            ? (shp.selectedPickupStore || effectivePostnetBranch || null)
-            : null,
-          selectedLocker: isLockerOrder
-            ? (shp.selectedLocker || preferredLocker || null)
-            : null
-        };
-      });
-
-      const orderData = {
-        quote: {
-          ...quote,
-          selectedLocker: isLockerOrder ? preferredLocker : null,
-          selectedPostnetStore: isPickupOrder ? effectivePostnetBranch : null,
-          shipments: normalizedShipments
-        },
-        isGuest,
-        guestEmail: formData.email,
-        guestName: guestName,
-        guestPhone: phoneDetails.phone,
-        isAgeConfirmed: isAgeConfirmed,
-        guestKyc: isGuest ? {
-          idType: guestIdType,
-          idNumber: guestIdNumber.trim(),
-          dateOfBirth: guestDob,
-          documentUrl: guestDocumentUrl
-        } : (guestDocumentUrl ? {
-          idType: guestIdType,
-          idNumber: guestIdNumber.trim(),
-          dateOfBirth: guestDob,
-          documentUrl: guestDocumentUrl
-        } : undefined),
-        shippingAddress: {
-          name: guestName,
-          fullName: guestName,
-          firstName: formData.firstName || guestName.split(' ')[0] || '',
-          lastName: formData.lastName || guestName.split(' ').slice(1).join(' ') || '',
-          email: formData.email,
-          address: isLockerOrder && preferredLocker
-            ? preferredLocker.address
-            : isPickupOrder && effectivePostnetBranch
-            ? effectivePostnetBranch.address
-            : formData.address,
-          city: (isLockerOrder && preferredLocker?.city) || formData.city,
-          postalCode: (isLockerOrder && preferredLocker?.postalCode) || formData.postalCode,
-          country: formData.country,
-          ...phoneDetails
-        },
-        deliveryPreference: isLockerOrder ? 'pudo' : isPickupOrder ? 'postnet' : 'home',
-        selectedLocker: isLockerOrder ? preferredLocker : null,
-        selectedPostnetStore: isPickupOrder ? effectivePostnetBranch : null,
-        preferredPostnetStore: isPickupOrder ? effectivePostnetBranch : null,
-        paymentMethod: paymentMethod === 'payfast' ? 'PayFast' : 'Bank Transfer',
-        couponCode: appliedCoupon?.coupon?.code || null,
-        couponDiscount: couponDiscount > 0 ? couponDiscount : 0,
-        isGift,
-        giftRecipientName,
-        giftMessage,
-        applyRewards,
-        useSuperCoins,
-        transitInsurance: {
-          optIn: transitInsuranceOptIn,
-          ratePct: transitInsuranceRatePct,
-          amount: transitInsuranceAmount
-        },
-        requiresInsurance: transitInsuranceOptIn,
-        commercialInvoiceAcknowledged: Boolean(commercialInvoiceAcknowledged)
-      };
-
+      const orderData = buildOrderData();
       const res = await api.post('/orders', orderData);
       const data = res.data;
       setCreatedOrderId(data._id);
@@ -1307,7 +1318,7 @@ export default function CheckoutPage({
         const pfRes = await api.post('/payfast/generate-shop', { orderId: data._id });
         setPayfastUrl(pfRes.data.url);
         setPaymentData(pfRes.data.data);
-      } else {
+      } else if (paymentMethod === 'bank_transfer') {
         // Step 4: Bank Transfer Proof Upload Screen
         setCheckoutStep(4);
       }
@@ -3586,7 +3597,7 @@ export default function CheckoutPage({
                 {/* Payment Methods */}
                 <div className="bg-[#0d0d0d] border border-white/10 rounded-2xl p-5 md:p-6 space-y-4">
                   <h3 className="text-xs uppercase tracking-widest text-[var(--color-ivory-muted)] font-medium">Choose Payment Method</h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <label
                       className={`cursor-pointer rounded-2xl p-4 border transition-all relative overflow-hidden ${
                         paymentMethod === 'payfast'
@@ -3608,6 +3619,29 @@ export default function CheckoutPage({
                       </div>
                       <h4 className="text-sm font-bold text-white mb-1">PayFast Instant</h4>
                       <p className="text-[11px] text-[var(--color-ivory-muted)]">Cards, Instant EFT, SnapScan, Zapper</p>
+                    </label>
+
+                    <label
+                      className={`cursor-pointer rounded-2xl p-4 border transition-all relative overflow-hidden ${
+                        paymentMethod === 'paypal'
+                          ? 'border-[var(--color-gold)] bg-[var(--color-gold)]/10 shadow-[0_0_15px_rgba(212,175,55,0.1)]'
+                          : 'border-white/10 bg-black/40 hover:border-white/30'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="paymentMethod"
+                        value="paypal"
+                        checked={paymentMethod === 'paypal'}
+                        onChange={(e) => setPaymentMethod(e.target.value)}
+                        className="hidden"
+                      />
+                      <div className="flex items-center justify-between mb-3">
+                        <Globe size={22} className="text-[#0070ba]" />
+                        {paymentMethod === 'paypal' && <CheckCircle2 size={16} className="text-[var(--color-gold)]" />}
+                      </div>
+                      <h4 className="text-sm font-bold text-white mb-1">PayPal & Int'l Cards</h4>
+                      <p className="text-[11px] text-[var(--color-ivory-muted)]">PayPal Balance, Visa, Mastercard, Amex</p>
                     </label>
 
                     <label
@@ -3634,6 +3668,80 @@ export default function CheckoutPage({
                     </label>
                   </div>
 
+                  {paymentMethod === 'paypal' && (
+                    <div className="mt-4 p-5 rounded-2xl bg-[#0a0a0a] border border-[var(--color-gold)]/30 space-y-3 animate-fadeIn">
+                      <div className="flex items-center justify-between text-xs text-[var(--color-ivory-muted)] pb-2 border-b border-white/5">
+                        <span className="flex items-center gap-1.5 font-medium text-white">
+                          <Globe size={14} className="text-[#0070ba]" /> International PayPal Checkout
+                        </span>
+                        <span className="text-[var(--color-gold)] font-mono font-bold text-xs">
+                          ≈ ${(displayedTotal * 0.055).toFixed(2)} USD
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-gray-400">
+                        Pay in USD using your PayPal balance or international debit/credit card.
+                      </p>
+                      <div className="pt-2">
+                        <PayPalScriptProvider options={{
+                          clientId: import.meta.env.VITE_PAYPAL_CLIENT_ID || 'AU3F5Nrp12B-uw0IuQ_X3oerLcKRCrmA_SwYFyGvhQBkzVv_jYujYVddp6vtvNcuncfbxjzh43nspx0Q',
+                          currency: 'USD',
+                          intent: 'capture'
+                        }}>
+                          <PayPalButtons
+                            style={{ layout: 'vertical', shape: 'rect', color: 'gold', height: 44 }}
+                            disabled={loading || !quote}
+                            createOrder={async () => {
+                              try {
+                                if (!quote) {
+                                  onNotify('Please calculate your delivery quote first.');
+                                  throw new Error('Missing delivery quote');
+                                }
+                                let activeOrderId = activeOrderIdRef.current || createdOrderId;
+                                if (!activeOrderId) {
+                                  const orderData = buildOrderData('PayPal');
+                                  const res = await api.post('/orders', orderData);
+                                  activeOrderId = res.data._id;
+                                  activeOrderIdRef.current = activeOrderId;
+                                  setCreatedOrderId(activeOrderId);
+                                }
+                                const ppRes = await api.post('/paypal/create-order', { orderId: activeOrderId });
+                                return ppRes.data.id;
+                              } catch (err) {
+                                console.error('PayPal createOrder error:', err);
+                                onNotify(err.response?.data?.message || err.message || 'Could not initiate PayPal order');
+                                throw err;
+                              }
+                            }}
+                            onApprove={async (data) => {
+                              try {
+                                setLoading(true);
+                                const targetOrderId = activeOrderIdRef.current || createdOrderId;
+                                const captureRes = await api.post('/paypal/capture-order', {
+                                  orderId: targetOrderId,
+                                  paypalOrderId: data.orderID
+                                });
+                                if (captureRes.data.success) {
+                                  if (typeof onClearCart === 'function') onClearCart();
+                                  onNotify('Payment successful! Your order has been placed.');
+                                  navigate(user ? `/customer/order/${targetOrderId}` : `/order-success/${targetOrderId}`);
+                                }
+                              } catch (err) {
+                                console.error('PayPal Capture Error:', err);
+                                onNotify(err.response?.data?.message || 'PayPal capture failed');
+                              } finally {
+                                setLoading(false);
+                              }
+                            }}
+                            onError={(err) => {
+                              console.error('PayPal SDK Error:', err);
+                              onNotify('PayPal window closed or payment could not be processed.');
+                            }}
+                          />
+                        </PayPalScriptProvider>
+                      </div>
+                    </div>
+                  )}
+
                   {paymentMethod === 'bank_transfer' && (
                     <div className="mt-4 animate-fadeIn">
                       <StoreBankDetailsCard
@@ -3649,17 +3757,23 @@ export default function CheckoutPage({
                 </div>
 
                 {/* Final Submit Button */}
-                <button
-                  type="submit"
-                  disabled={loading || !quote}
-                  className="w-full bg-[var(--color-gold)] text-black font-bold uppercase tracking-widest text-sm py-4 rounded-xl hover:shadow-[0_0_25px_rgba(212,175,55,0.45)] transition-all flex items-center justify-center gap-2 disabled:opacity-50"
-                >
-                  {loading ? (
-                    <><Loader2 size={18} className="animate-spin" /> Processing Order...</>
-                  ) : (
-                    <>Pay <Price amount={displayedTotal} /> <ArrowRight size={18} /></>
-                  )}
-                </button>
+                {paymentMethod !== 'paypal' ? (
+                  <button
+                    type="submit"
+                    disabled={loading || !quote}
+                    className="w-full bg-[var(--color-gold)] text-black font-bold uppercase tracking-widest text-sm py-4 rounded-xl hover:shadow-[0_0_25px_rgba(212,175,55,0.45)] transition-all flex items-center justify-center gap-2 disabled:opacity-50"
+                  >
+                    {loading ? (
+                      <><Loader2 size={18} className="animate-spin" /> Processing Order...</>
+                    ) : (
+                      <>Pay <Price amount={displayedTotal} /> <ArrowRight size={18} /></>
+                    )}
+                  </button>
+                ) : (
+                  <div className="text-center py-2 text-xs text-gray-400">
+                    Use the yellow PayPal button above to complete your order in USD
+                  </div>
+                )}
 
                 <SecurePaymentBadges />
                 <PaymentForm paymentData={paymentData} payfastUrl={payfastUrl} />
