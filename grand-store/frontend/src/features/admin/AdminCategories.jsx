@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Plus, Edit2, Trash2, Search, AlertTriangle, Layers, X } from 'lucide-react';
+import { Plus, Edit2, Trash2, Search, AlertTriangle, Layers, X, Upload, Image as ImageIcon } from 'lucide-react';
 import api from '../../api';
 
 export default function AdminCategories() {
@@ -7,7 +7,8 @@ export default function AdminCategories() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [formData, setFormData] = useState({ id: null, name: '', description: '', isActive: true, brandLogos: [] });
+  const [formData, setFormData] = useState({ id: null, name: '', description: '', isActive: true, image: '', imageUrl: '', imagePublicId: '', brandLogos: [] });
+  const [uploadingImage, setUploadingImage] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [message, setMessage] = useState('');
 
@@ -28,21 +29,57 @@ export default function AdminCategories() {
   }, []);
 
   const openAddModal = () => {
-    setFormData({ id: null, name: '', description: '', isActive: true, brandLogos: [] });
+    setFormData({ id: null, name: '', description: '', isActive: true, image: '', imageUrl: '', imagePublicId: '', brandLogos: [] });
     setMessage('');
     setIsModalOpen(true);
   };
 
   const openEditModal = (category) => {
+    const imgUrl = category.imageUrl || category.image?.url || (typeof category.image === 'string' ? category.image : '') || '';
     setFormData({
       id: category._id,
       name: category.name,
       description: category.description || '',
       isActive: category.isActive,
+      image: imgUrl,
+      imageUrl: imgUrl,
+      imagePublicId: category.image?.public_id || '',
       brandLogos: category.brandLogos || []
     });
     setMessage('');
     setIsModalOpen(true);
+  };
+
+  const handleImageUpload = async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    if (!file.type.startsWith('image/')) {
+      setMessage('Please select a valid image file');
+      return;
+    }
+
+    const data = new FormData();
+    data.append('image', file);
+
+    setUploadingImage(true);
+    setMessage('');
+    try {
+      const res = await api.post('/categories/upload', data, {
+        headers: { 'Content-Type': 'multipart/form-data' }
+      });
+      setFormData(prev => ({
+        ...prev,
+        image: res.data.url,
+        imageUrl: res.data.url,
+        imagePublicId: res.data.public_id
+      }));
+    } catch (error) {
+      setMessage(error.response?.data?.message || 'Error uploading image');
+    } finally {
+      setUploadingImage(false);
+      e.target.value = null;
+    }
   };
 
   const handleSubmit = async (e) => {
@@ -145,27 +182,40 @@ export default function AdminCategories() {
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-white/10 text-[10px] uppercase tracking-widest text-[var(--color-ivory-muted)] bg-black/20">
-                <th className="py-4 pl-6 font-semibold">Name</th>
-                <th className="py-4 font-semibold">Slug</th>
-                <th className="py-4 font-semibold">Status</th>
+                <th className="py-4 pl-6 font-semibold">Category</th>
+                <th className="py-4 px-6 font-semibold">Slug</th>
+                <th className="py-4 px-6 font-semibold">Status</th>
                 <th className="py-4 font-semibold text-right pr-6">Actions</th>
               </tr>
             </thead>
             <tbody>
               {filtered.map((c) => (
                 <tr key={c._id} className="border-b border-white/5 hover:bg-white/[0.02] transition-colors">
-                  <td className="py-4 pl-6 text-sm text-[var(--color-ivory)] font-serif">{c.name}</td>
-                  <td className="py-4 text-sm text-[var(--color-ivory-muted)]">{c.slug}</td>
-                  <td className="py-4">
+                  <td className="py-4 pl-6">
+                    <div className="flex items-center gap-4">
+                      {c.imageUrl || c.image?.url || (typeof c.image === 'string' && c.image) ? (
+                        <div className="w-10 h-10 rounded-full bg-white/5 border border-[#c9a35b]/30 flex items-center justify-center overflow-hidden p-1 shadow-sm shrink-0">
+                          <img src={c.imageUrl || c.image?.url || c.image} alt={c.name} className="w-full h-full object-contain" />
+                        </div>
+                      ) : (
+                        <div className="w-10 h-10 rounded-full bg-white/5 border border-dashed border-white/20 flex items-center justify-center text-white/30 shrink-0" title="No category image">
+                          <ImageIcon size={16} className="text-white/25" />
+                        </div>
+                      )}
+                      <span className="text-sm text-[var(--color-ivory)] font-serif font-medium">{c.name}</span>
+                    </div>
+                  </td>
+                  <td className="py-4 px-6 text-sm text-[var(--color-ivory-muted)]">{c.slug}</td>
+                  <td className="py-4 px-6">
                     <span className={`px-2 py-1 text-[10px] uppercase tracking-widest rounded ${c.isActive ? 'bg-green-500/10 text-green-400' : 'bg-red-500/10 text-red-400'}`}>
                       {c.isActive ? 'Active' : 'Inactive'}
                     </span>
                   </td>
                   <td className="py-4 text-right pr-6">
-                    <button onClick={() => openEditModal(c)} className="text-[var(--color-ivory-muted)] hover:text-white transition-colors p-2">
+                    <button onClick={() => openEditModal(c)} className="text-[var(--color-ivory-muted)] hover:text-white transition-colors p-2" title="Edit Category">
                       <Edit2 size={16} />
                     </button>
-                    <button onClick={() => handleDelete(c._id)} className="text-[var(--color-ivory-muted)] hover:text-red-400 transition-colors p-2">
+                    <button onClick={() => handleDelete(c._id)} className="text-[var(--color-ivory-muted)] hover:text-red-400 transition-colors p-2" title="Delete Category">
                       <Trash2 size={16} />
                     </button>
                   </td>
@@ -189,6 +239,56 @@ export default function AdminCategories() {
               <div>
                 <label className="block text-xs uppercase tracking-widest text-gray-400 mb-1">Description</label>
                 <textarea value={formData.description} onChange={e => setFormData({...formData, description: e.target.value})} className="w-full bg-black border border-white/10 rounded px-3 py-2 text-white outline-none focus:border-[var(--color-gold)] transition-colors h-24" placeholder="Optional description" />
+              </div>
+              <div>
+                <label className="block text-xs uppercase tracking-widest text-gray-400 mb-1">
+                  Category Image
+                </label>
+                <div className="flex items-center gap-4 bg-black/60 border border-white/10 rounded-lg p-3">
+                  {formData.imageUrl || formData.image ? (
+                    <div className="relative w-16 h-16 rounded-xl bg-white/5 border border-[var(--color-gold)]/40 p-1 flex items-center justify-center shrink-0 overflow-hidden shadow-inner">
+                      <img
+                        src={formData.imageUrl || formData.image}
+                        alt="Category preview"
+                        className="w-full h-full object-contain"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setFormData(prev => ({ ...prev, image: '', imageUrl: '', imagePublicId: '' }))}
+                        className="absolute top-0.5 right-0.5 bg-red-600/90 text-white rounded-full p-0.5 hover:bg-red-500 transition-colors shadow-sm"
+                        title="Remove image"
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="w-16 h-16 rounded-xl bg-white/5 border border-dashed border-white/20 flex flex-col items-center justify-center text-white/30 shrink-0">
+                      <ImageIcon size={20} />
+                      <span className="text-[9px] mt-1 font-mono uppercase">IMAGE</span>
+                    </div>
+                  )}
+
+                  <div className="flex-1">
+                    <label className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider cursor-pointer transition-colors ${
+                      uploadingImage 
+                        ? 'bg-white/10 text-white/40 cursor-not-allowed' 
+                        : 'bg-[var(--color-gold)]/20 hover:bg-[var(--color-gold)]/30 text-[#e1bd70] border border-[var(--color-gold)]/40'
+                    }`}>
+                      <Upload size={14} />
+                      {uploadingImage ? 'Uploading...' : (formData.imageUrl ? 'Change Image' : 'Upload Image')}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleImageUpload}
+                        disabled={uploadingImage}
+                        className="hidden"
+                      />
+                    </label>
+                    <p className="text-[10px] text-white/40 mt-1.5">
+                      Upload an image for this category.
+                    </p>
+                  </div>
+                </div>
               </div>
               <div className="flex items-center gap-2 mt-2">
                 <input type="checkbox" id="isActive" checked={formData.isActive} onChange={e => setFormData({...formData, isActive: e.target.checked})} className="accent-[var(--color-gold)]" />

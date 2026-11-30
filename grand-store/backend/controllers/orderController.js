@@ -1707,7 +1707,7 @@ const getVendorOrders = async (req, res) => {
     const Order = require('../models/Order');
     
     const managesInternalOrders = ['admin', 'super_admin', 'product_manager'].includes(req.user.role);
-    const filter = managesInternalOrders ? { vendorId: null } : { vendorId: req.user._id };
+    const filter = managesInternalOrders ? {} : { vendorId: req.user._id };
     const shipments = await Shipment.find(filter)
       .sort({ createdAt: -1 })
       .populate('customerId', 'name email');
@@ -1717,12 +1717,14 @@ const getVendorOrders = async (req, res) => {
       const masterOrder = await Order.findById(shp.orderId);
       
       // === EVENT SOURCING: Filter out unapproved / unpaid orders ===
-      if (!masterOrder || !masterOrder.isPaid) {
+      if (!masterOrder || (!masterOrder.isPaid && masterOrder.paymentStatus !== 'Paid')) {
         return null;
       }
 
       let items = masterOrder.orderItems.filter(item => {
-        if (managesInternalOrders) return !item.vendorId;
+        if (managesInternalOrders) {
+          return !shp.vendorId ? !item.vendorId : (item.vendorId && item.vendorId.toString() === shp.vendorId.toString());
+        }
         return item.vendorId && item.vendorId.toString() === req.user._id.toString();
       });
       
@@ -2165,22 +2167,23 @@ const getAdminOrders = async (req, res) => {
       .populate('user', 'name email phoneNumber')
       .lean();
 
-    // Admin should only see store/retail orders and products (vendor things excluded)
+    // Admin Master Order List: Include both retail and partner vendor orders
     const enriched = [];
     for (const ord of rawOrders) {
       const retailItems = (ord.orderItems || []).filter(item => !item.vendorId);
-      if (retailItems.length === 0) continue; // Exclude vendor-only orders
+      const vendorItems = (ord.orderItems || []).filter(item => item.vendorId);
 
       enriched.push({
         ...ord,
-        orderItems: retailItems, // Only retail/store items exposed to admin
+        orderItems: ord.orderItems || [], // Keep all items so admin sees full purchase
         retailItemsCount: retailItems.length,
-        hasRetailItems: true,
-        hasVendorItems: false,
+        vendorItemsCount: vendorItems.length,
+        hasRetailItems: retailItems.length > 0,
+        hasVendorItems: vendorItems.length > 0,
         customerName: ord.guestInfo?.name || ord.shippingAddress?.fullName || ord.user?.name || 'Customer',
         customerEmail: ord.guestInfo?.email || ord.shippingAddress?.email || ord.user?.email || '',
         customerPhone: ord.guestInfo?.phone || ord.shippingAddress?.phone || ord.shippingAddress?.phoneNumber || ord.user?.phoneNumber || '',
-        retailTotal: retailItems.reduce((sum, it) => sum + (Number(it.price || 0) * Number(it.quantity || 1)), 0)
+        retailTotal: (ord.orderItems || []).reduce((sum, it) => sum + (Number(it.price || 0) * Number(it.quantity || 1)), 0)
       });
     }
 

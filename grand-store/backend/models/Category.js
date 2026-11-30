@@ -21,6 +21,14 @@ const categorySchema = new mongoose.Schema({
     type: Boolean,
     default: true,
   },
+  image: {
+    url: { type: String, default: '' },
+    public_id: { type: String, default: '' }
+  },
+  imageUrl: {
+    type: String,
+    default: ''
+  },
   brandLogos: [
     {
       url: { type: String, required: true },

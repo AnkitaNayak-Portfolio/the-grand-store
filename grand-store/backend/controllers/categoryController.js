@@ -27,13 +27,18 @@ const getCategories = async (req, res) => {
     
     // Pre-populate taxonomy with configured categories
     for (const cat of configuredCategories) {
+      const imgUrl = cat.imageUrl || cat.image?.url || (typeof cat.image === 'string' ? cat.image : '') || '';
       taxonomy.set(cat.name, {
         countries: new Map(),
         brands: new Set(),
         subcategories: new Set(),
         slug: cat.slug,
         description: cat.description,
-        brandLogos: cat.brandLogos || []
+        brandLogos: cat.brandLogos || [],
+        image: imgUrl,
+        imageUrl: imgUrl,
+        iconUrl: imgUrl,
+        imagePublicId: cat.image?.public_id || ''
       });
     }
 
@@ -75,6 +80,9 @@ const getCategories = async (req, res) => {
         slug: category.slug || name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)+/g, ''),
         description: category.description || '',
         brandLogos: category.brandLogos || [],
+        image: category.image || '',
+        imageUrl: category.imageUrl || category.image || '',
+        iconUrl: category.iconUrl || category.image || '',
         icon: 'view-grid-outline', // Fallback icon, could add to model later
         brands: [...category.brands].sort(),
         subcategories: [...category.subcategories].sort(),
@@ -113,7 +121,7 @@ const getAdminCategories = async (req, res) => {
 // @access  Private/Admin
 const createCategory = async (req, res) => {
   try {
-    const { name, description, isActive, brandLogos } = req.body;
+    const { name, description, isActive, brandLogos, image, imageUrl } = req.body;
     
     if (!name) {
       return res.status(400).json({ message: 'Category name is required' });
@@ -126,15 +134,28 @@ const createCategory = async (req, res) => {
       return res.status(400).json({ message: 'A category with this name already exists' });
     }
 
+    let categoryImage = { url: '', public_id: '' };
+    if (typeof image === 'string') {
+      categoryImage.url = image;
+    } else if (image && typeof image === 'object') {
+      categoryImage.url = image.url || '';
+      categoryImage.public_id = image.public_id || '';
+    } else if (imageUrl && typeof imageUrl === 'string') {
+      categoryImage.url = imageUrl;
+    }
+
     const category = await Category.create({
       name,
       slug,
       description,
       isActive: isActive !== undefined ? isActive : true,
-      brandLogos: brandLogos || []
+      brandLogos: brandLogos || [],
+      image: categoryImage,
+      imageUrl: categoryImage.url
     });
 
     clearCache('categories');
+    clearCache('categories_all');
 
     res.status(201).json(category);
   } catch (error) {
@@ -148,7 +169,7 @@ const createCategory = async (req, res) => {
 // @access  Private/Admin
 const updateCategory = async (req, res) => {
   try {
-    const { name, description, isActive, brandLogos } = req.body;
+    const { name, description, isActive, brandLogos, image, imageUrl } = req.body;
     const category = await Category.findById(req.params.id);
 
     if (!category) {
@@ -164,8 +185,23 @@ const updateCategory = async (req, res) => {
     if (isActive !== undefined) category.isActive = isActive;
     if (brandLogos !== undefined) category.brandLogos = brandLogos;
 
+    if (image !== undefined || imageUrl !== undefined) {
+      let categoryImage = { url: '', public_id: '' };
+      if (typeof image === 'string') {
+        categoryImage.url = image;
+      } else if (image && typeof image === 'object') {
+        categoryImage.url = image.url || '';
+        categoryImage.public_id = image.public_id || '';
+      } else if (imageUrl && typeof imageUrl === 'string') {
+        categoryImage.url = imageUrl;
+      }
+      category.image = categoryImage;
+      category.imageUrl = categoryImage.url;
+    }
+
     await category.save();
     clearCache('categories');
+    clearCache('categories_all');
     res.json(category);
   } catch (error) {
     console.error('Error updating category:', error);

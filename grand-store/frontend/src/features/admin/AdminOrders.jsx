@@ -18,6 +18,7 @@ import {
   Clock,
   Gift,
   Mail,
+  Globe,
 } from "lucide-react";
 import Price from '../../components/ui/Price';
 
@@ -330,9 +331,21 @@ export default function AdminOrders() {
                     </h4>
 
                     <div className="flex flex-wrap gap-2 pt-1">
-                      <span className="px-3 py-1 rounded-lg bg-[#c99742]/10 border border-[#c99742]/30 text-xs font-semibold text-[#c99742] flex items-center gap-1.5">
-                        <ShoppingBag size={12} /> {retailCount || totalItems} Store {retailCount === 1 ? "Product" : "Products"}
-                      </span>
+                      {ord.hasRetailItems && (
+                        <span className="px-3 py-1 rounded-lg bg-[#c99742]/10 border border-[#c99742]/30 text-xs font-semibold text-[#c99742] flex items-center gap-1.5">
+                          <ShoppingBag size={12} /> {ord.retailItemsCount || retailCount} Store { (ord.retailItemsCount || retailCount) === 1 ? "Product" : "Products"}
+                        </span>
+                      )}
+                      {ord.hasVendorItems && (
+                        <span className="px-3 py-1 rounded-lg bg-blue-500/10 border border-blue-500/30 text-xs font-semibold text-blue-400 flex items-center gap-1.5">
+                          <Globe size={12} /> {ord.vendorItemsCount || 1} Partner Winery Item{(ord.vendorItemsCount || 1) === 1 ? '' : 's'}
+                        </span>
+                      )}
+                      {!ord.hasRetailItems && !ord.hasVendorItems && (
+                        <span className="px-3 py-1 rounded-lg bg-[#c99742]/10 border border-[#c99742]/30 text-xs font-semibold text-[#c99742] flex items-center gap-1.5">
+                          <ShoppingBag size={12} /> {totalItems} Store {totalItems === 1 ? "Product" : "Products"}
+                        </span>
+                      )}
                     </div>
 
                     <div className="text-xs text-white/70 space-y-1 pt-2">
