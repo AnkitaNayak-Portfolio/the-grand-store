@@ -12,7 +12,17 @@ export default function VendorPaymentGate() {
   const [success, setSuccess] = useState(false);
   const [cancelled, setCancelled] = useState(false);
   const [verifying, setVerifying] = useState(false);
-  const [registrationFee, setRegistrationFee] = useState(0);
+  const [registrationFee, setRegistrationFee] = useState(2500);
+  const [bankDetails, setBankDetails] = useState({
+    bankName: "Standard Bank",
+    accountName: "The Grand Store PTY LTD",
+    accountNumber: "0123456789",
+    branchCode: "051001",
+    accountType: "Business Cheque",
+    swiftCode: "SBZAJJ",
+  });
+  const [proofSubmitted, setProofSubmitted] = useState(false);
+  const [existingProofUrl, setExistingProofUrl] = useState("");
   const [couponCode, setCouponCode] = useState("");
   const [applyingCoupon, setApplyingCoupon] = useState(false);
   const [couponError, setCouponError] = useState("");
@@ -40,12 +50,21 @@ export default function VendorPaymentGate() {
       window.history.replaceState({}, '', window.location.pathname);
     }
 
-    // Fetch fee
+    // Fetch fee & platform bank details
     const fetchFee = async () => {
       try {
         const { data } = await api.get('/vendor/onboarding');
-        if (data && data.registrationFee) {
-          setRegistrationFee(data.registrationFee);
+        if (data) {
+          const resolvedFee = Number(data.registrationFee) > 0
+            ? Number(data.registrationFee)
+            : (Number(data.configuredRegistrationFee) > 0 ? Number(data.configuredRegistrationFee) : 2500);
+          setRegistrationFee(resolvedFee);
+          if (data.bankDetails) {
+            setBankDetails(prev => ({ ...prev, ...data.bankDetails }));
+          }
+          if (data.paymentStatus === 'awaiting_verification') {
+            setExistingProofUrl(data.proofOfPaymentUrl || '');
+          }
         }
       } catch (err) {
         console.error("Failed to fetch vendor registration fee", err);
@@ -190,15 +209,11 @@ export default function VendorPaymentGate() {
       // Update local storage
       const userInfo = JSON.parse(localStorage.getItem('userInfo'));
       if (userInfo) {
-        // Technically still unpaid until admin verifies, but we can send them to dashboard
         localStorage.setItem("userInfo", JSON.stringify(userInfo));
       }
       
-      alert("Proof submitted successfully! Your application is awaiting admin verification.");
-      setSuccess(true);
-      setTimeout(() => {
-        navigate("/vendor/dashboard");
-      }, 2000);
+      setExistingProofUrl(proofUrl);
+      setProofSubmitted(true);
       
     } catch (error) {
       console.error("Failed to upload proof", error);
@@ -219,6 +234,31 @@ export default function VendorPaymentGate() {
           <p className="text-white/60 mb-8">
             Please wait while we confirm your payment with PayFast. This can take a few moments.
           </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (proofSubmitted) {
+    return (
+      <div className="vendor-theme min-h-screen bg-[#050505] flex items-center justify-center p-4">
+        <div className="bg-[#0a0a0a] border border-amber-500/30 p-10 rounded-2xl max-w-md w-full text-center">
+          <div className="w-20 h-20 bg-amber-500/15 text-amber-400 rounded-full flex items-center justify-center mx-auto mb-6 border border-amber-500/30">
+            <CheckCircle size={40} />
+          </div>
+          <h2 className="text-2xl text-white font-serif mb-3">
+            Proof Submitted for Verification
+          </h2>
+          <p className="text-white/65 text-sm leading-relaxed mb-6">
+            Thank you. Our accounts team has been notified to verify your EFT transfer of <strong className="text-white"><Price amount={registrationFee} /></strong>. You will receive an activation email as soon as your payment clears (within 1–2 business days).
+          </p>
+          <button
+            type="button"
+            onClick={() => navigate("/vendor/dashboard")}
+            className="w-full bg-[#c9a35b] hover:bg-[#b08d4a] text-black py-3 rounded font-semibold uppercase tracking-wider text-xs transition-colors"
+          >
+            Return to Vendor Portal
+          </button>
         </div>
       </div>
     );
@@ -326,6 +366,20 @@ export default function VendorPaymentGate() {
         <div className="w-full md:w-2/3 bg-[#0a0a0a] border border-white/10 rounded-2xl p-8">
           <h3 className="text-xl text-white mb-6">Payment Method</h3>
 
+          {existingProofUrl && (
+            <div className="mb-6 bg-amber-500/10 border border-amber-500/30 rounded-lg p-4 text-sm text-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <span>EFT proof of payment is already uploaded and awaiting admin verification.</span>
+              <a
+                href={existingProofUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-xs font-semibold underline text-amber-300 shrink-0"
+              >
+                View Uploaded Proof
+              </a>
+            </div>
+          )}
+
           <div className="flex flex-col sm:flex-row gap-4 mb-8">
             <label className={`flex-1 flex flex-col p-4 border rounded cursor-pointer transition-colors ${paymentMethod === 'payfast' ? 'border-[#c9a35b] bg-[#c9a35b]/10' : 'border-white/10 hover:border-white/30 bg-[#111]'}`}>
               <div className="flex justify-between items-center mb-2">
@@ -379,20 +433,32 @@ export default function VendorPaymentGate() {
                 <div className="space-y-3 text-sm text-white/80">
                   <div className="flex justify-between border-b border-white/5 pb-2">
                     <span className="text-white/50">Bank</span>
-                    <span>First National Bank (FNB)</span>
+                    <span>{bankDetails.bankName}</span>
                   </div>
                   <div className="flex justify-between border-b border-white/5 pb-2">
                     <span className="text-white/50">Account Name</span>
-                    <span>The Grand Store (Pty) Ltd</span>
+                    <span>{bankDetails.accountName}</span>
                   </div>
                   <div className="flex justify-between border-b border-white/5 pb-2">
                     <span className="text-white/50">Account Number</span>
-                    <span className="font-mono text-white">62800000000</span>
+                    <span className="font-mono text-white">{bankDetails.accountNumber}</span>
                   </div>
                   <div className="flex justify-between border-b border-white/5 pb-2">
                     <span className="text-white/50">Branch Code</span>
-                    <span className="font-mono text-white">250655</span>
+                    <span className="font-mono text-white">{bankDetails.branchCode}</span>
                   </div>
+                  {bankDetails.accountType && (
+                    <div className="flex justify-between border-b border-white/5 pb-2">
+                      <span className="text-white/50">Account Type</span>
+                      <span>{bankDetails.accountType}</span>
+                    </div>
+                  )}
+                  {bankDetails.swiftCode && (
+                    <div className="flex justify-between border-b border-white/5 pb-2">
+                      <span className="text-white/50">SWIFT / BIC</span>
+                      <span className="font-mono text-white">{bankDetails.swiftCode}</span>
+                    </div>
+                  )}
                   <div className="flex justify-between pt-1">
                     <span className="text-white/50">Reference</span>
                     <span className="font-mono text-[#c9a35b] font-bold">VEN-{user?._id?.substring(0, 8).toUpperCase() || 'FEE'}</span>

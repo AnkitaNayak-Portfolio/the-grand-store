@@ -20,122 +20,11 @@ import {
   Plus,
   Trash2,
   X,
-  KeyRound,
-  Mail,
-  Lock,
   Wine
 } from "lucide-react";
 import api from "../../api";
 import VendorPayoutModal from "./VendorPayoutModal";
-
-const EXCLUSIVE_WINE_FARMS = [
-  {
-    id: "bruno-andreu",
-    name: "Bruno Andreu",
-    legalName: "Maison Bruno Andreu SAS",
-    region: "Languedoc",
-    country: "France",
-    flag: "🇫🇷",
-    productsCount: 35,
-    specialty: "Languedoc Terroir & Single-Varietal Fine Wines",
-    status: "approved",
-    vendorType: "international",
-    exportReady: true,
-    email: "brunoandreu@grandstore.co.za"
-  },
-  {
-    id: "dogliotti-1870",
-    name: "Dogliotti 1870",
-    legalName: "Dogliotti 1870 S.S.",
-    region: "Piedmont",
-    country: "Italy",
-    flag: "🇮🇹",
-    productsCount: 28,
-    specialty: "Castiglione Tinella DOCG & Moscato d'Asti Heritage",
-    status: "approved",
-    vendorType: "international",
-    exportReady: true,
-    email: "dogliotti1870@grandstore.co.za"
-  },
-  {
-    id: "giuliani-vini",
-    name: "GIULIANI Vini",
-    legalName: "Azienda Agricola Giuliani Raffaele",
-    region: "Puglia",
-    country: "Italy",
-    flag: "🇮🇹",
-    productsCount: 19,
-    specialty: "Puglian Primitivo & Salento Estate Harvests",
-    status: "approved",
-    vendorType: "international",
-    exportReady: true,
-    email: "giuliani@grandstore.co.za"
-  },
-  {
-    id: "cantina-del-conte",
-    name: "Cantina del Conte",
-    legalName: "Azienda Pelissero snc",
-    region: "Piedmont",
-    country: "Italy",
-    flag: "🇮🇹",
-    productsCount: 12,
-    specialty: "Barolo, Barbaresco & Langhe Nebbiolo Vaults",
-    status: "approved",
-    vendorType: "international",
-    exportReady: true,
-    email: "cantinadelconte@grandstore.co.za"
-  },
-  {
-    id: "maison-dobbe",
-    name: "Maison Dobbé Cognac",
-    legalName: "Maison Dobbé SAS",
-    region: "Cognac",
-    country: "France",
-    flag: "🇫🇷",
-    productsCount: 8,
-    specialty: "Petite Champagne Cognac & Single Malt French Whisky",
-    status: "approved",
-    vendorType: "international",
-    exportReady: true,
-    email: "maisondobbe@grandstore.co.za"
-  },
-  {
-    id: "tesselaarsdal",
-    name: "Tesselaarsdal Wines",
-    legalName: "Tesselaarsdal Wines (Pty) Ltd",
-    region: "Hemel-en-Aarde Ridge",
-    country: "South Africa",
-    flag: "🇿🇦",
-    productsCount: 3,
-    specialty: "Boutique Pinot Noir & Chardonnay by Berene Sauls",
-    status: "approved",
-    vendorType: "local",
-    exportReady: true,
-    email: "tesselaarsdal@grandstore.co.za"
-  },
-  {
-    id: "long-dog",
-    name: "Long Dog Wines",
-    legalName: "Sky Ombre Trading (Pty) Ltd t/a Long Dog Wines",
-    region: "Stellenbosch",
-    country: "South Africa",
-    flag: "🇿🇦",
-    productsCount: 1,
-    specialty: "Helderberg Single Vineyard Cabernet Sauvignon",
-    status: "approved",
-    vendorType: "local",
-    exportReady: true,
-    email: "longdog@grandstore.co.za"
-  }
-];
-
-const isPartnerWineFarm = (vendor) => {
-  const legal = String(vendor.businessInfo?.legalName || '').toLowerCase();
-  const trade = String(vendor.businessInfo?.tradingName || '').toLowerCase();
-  const email = String(vendor.userId?.email || '').toLowerCase();
-  const full = `${legal} ${trade} ${email}`;
-  return /bruno\s*andr|dogliotti|giuliani|cantina\s*del|dobb[eé]|tessel?aarsdal|long\s*dog/i.test(full);
-};
+import { getCountryFlag, getExportStatusBadge } from "./wineFarmHelpers";
 
 const STATUS_STYLES = {
   approved: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
@@ -192,10 +81,13 @@ export default function AdminVendors() {
   const activeTab = tabParam === "payouts" ? "payouts" : tabParam === "winefarms" ? "winefarms" : "applications";
 
   const [vendors, setVendors] = useState([]);
+  const [wineFarms, setWineFarms] = useState([]);
   const [payouts, setPayouts] = useState([]);
   const [loadingVendors, setLoadingVendors] = useState(true);
+  const [loadingWineFarms, setLoadingWineFarms] = useState(true);
   const [loadingPayouts, setLoadingPayouts] = useState(false);
   const [error, setError] = useState("");
+  const [wineFarmsError, setWineFarmsError] = useState("");
   const [search, setSearch] = useState("");
 
   // Payout Filters & Modal State
@@ -229,13 +121,6 @@ export default function AdminVendors() {
   // Toggle Active State
   const [togglingVendorId, setTogglingVendorId] = useState(null);
 
-  // Password Reset State
-  const [vendorForPasswordReset, setVendorForPasswordReset] = useState(null);
-  const [passwordResetMode, setPasswordResetMode] = useState("email");
-  const [resetPasswordValue, setResetPasswordValue] = useState("");
-  const [resetPasswordWorking, setResetPasswordWorking] = useState(false);
-  const [resetPasswordError, setResetPasswordError] = useState("");
-
   // Quick Edit Vendor State
   const [vendorForQuickEdit, setVendorForQuickEdit] = useState(null);
   const [editForm, setEditForm] = useState({
@@ -268,6 +153,21 @@ export default function AdminVendors() {
     }
   };
 
+  const fetchWineFarms = async () => {
+    try {
+      setLoadingWineFarms(true);
+      setWineFarmsError("");
+      const { data } = await api.get("/estates/admin/published");
+      const list = Array.isArray(data) ? data : [];
+      setWineFarms(list);
+      window.dispatchEvent(new CustomEvent("admin:estates-count", { detail: list.length }));
+    } catch (err) {
+      setWineFarmsError(err.response?.data?.message || "Unable to load published wine farms.");
+    } finally {
+      setLoadingWineFarms(false);
+    }
+  };
+
   const fetchPayouts = async () => {
     try {
       setLoadingPayouts(true);
@@ -282,6 +182,7 @@ export default function AdminVendors() {
 
   useEffect(() => {
     fetchVendors();
+    fetchWineFarms();
     fetchPayouts();
   }, []);
 
@@ -413,46 +314,6 @@ export default function AdminVendors() {
     }
   };
 
-  const openPasswordReset = (vendor) => {
-    setVendorForPasswordReset(vendor);
-    setPasswordResetMode("email");
-    setResetPasswordValue("");
-    setResetPasswordError("");
-  };
-
-  const handleResetPassword = async (e) => {
-    if (e) e.preventDefault();
-    if (!vendorForPasswordReset) return;
-    setResetPasswordError("");
-
-    if (passwordResetMode === "manual") {
-      if (!resetPasswordValue || resetPasswordValue.length < 6) {
-        setResetPasswordError("Password must be at least 6 characters.");
-        return;
-      }
-    }
-
-    try {
-      setResetPasswordWorking(true);
-      const { data } = await api.post(`/admin/vendors/${vendorForPasswordReset._id}/reset-password`, {
-        action: passwordResetMode === "manual" ? "set_manual" : "send_email",
-        password: resetPasswordValue
-      });
-
-      setToastMessage({
-        type: "success",
-        text: data.message || "Password action completed successfully."
-      });
-      setVendorForPasswordReset(null);
-      setResetPasswordValue("");
-      setTimeout(() => setToastMessage(null), 6000);
-    } catch (err) {
-      setResetPasswordError(err.response?.data?.message || err.message || "Failed to reset password.");
-    } finally {
-      setResetPasswordWorking(false);
-    }
-  };
-
   const openQuickEdit = (vendor) => {
     setVendorForQuickEdit(vendor);
     setEditVendorError("");
@@ -507,18 +368,38 @@ export default function AdminVendors() {
     );
   }, [search, vendors]);
 
-  // Filtered Partner Wine Farms (Excludes Hamilton Russell)
+  const publishedEstateVendorIds = useMemo(
+    () => new Set(wineFarms.map((farm) => String(farm.vendorUserId || "")).filter(Boolean)),
+    [wineFarms]
+  );
+
+  // Filtered Published Partner Wine Farms
   const filteredWineFarms = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return EXCLUSIVE_WINE_FARMS;
-    return EXCLUSIVE_WINE_FARMS.filter(f =>
-      f.name.toLowerCase().includes(q) ||
-      f.legalName.toLowerCase().includes(q) ||
-      f.region.toLowerCase().includes(q) ||
-      f.country.toLowerCase().includes(q) ||
-      f.specialty.toLowerCase().includes(q)
+    if (!q) return wineFarms;
+    return wineFarms.filter((f) =>
+      [f.estateName, f.legalName, f.tradingName, f.region, f.country, f.tagline, f.email, f.slug].some((value) =>
+        String(value || "").toLowerCase().includes(q)
+      )
     );
-  }, [search]);
+  }, [search, wineFarms]);
+
+  const totalWineFarmBottles = useMemo(
+    () => wineFarms.reduce((sum, f) => sum + (Number(f.productsCount) || 0), 0),
+    [wineFarms]
+  );
+
+  const exportReadyCount = useMemo(
+    () => wineFarms.filter((f) => f.exportReady).length,
+    [wineFarms]
+  );
+
+  const wineFarmCountriesSummary = useMemo(() => {
+    const uniqueCountries = [...new Set(wineFarms.map((f) => f.country).filter(Boolean))];
+    if (uniqueCountries.length === 0) return "No published origins yet";
+    if (uniqueCountries.length <= 3) return uniqueCountries.join(", ");
+    return `${uniqueCountries.slice(0, 2).join(", ")} +${uniqueCountries.length - 2} more`;
+  }, [wineFarms]);
 
   // Filtered Payout Requests
   const filteredPayouts = useMemo(() => {
@@ -590,7 +471,7 @@ export default function AdminVendors() {
               {activeTab === "applications"
                 ? "Review registrations, documents, KYC verification, and banking details in one place."
                 : activeTab === "winefarms"
-                ? "Exclusive global & South African partner wine estates with verified B2B Export Ready status (106 catalog bottles)."
+                ? `Published global & South African partner wine estates (${wineFarms.length} estates, ${totalWineFarmBottles} catalog bottles).`
                 : "Manage and authorize vendor withdrawals, set settlement statuses (Paid, Delayed, Pending), and dispatch custom messages."}
             </p>
           </div>
@@ -610,12 +491,13 @@ export default function AdminVendors() {
             <button
               onClick={() => {
                 if (activeTab === "applications") fetchVendors();
+                else if (activeTab === "winefarms") fetchWineFarms();
                 else fetchPayouts();
               }}
               title="Refresh Data"
               className="p-2.5 rounded-lg border border-white/10 bg-[#121212] text-white/60 hover:text-white hover:border-white/20 transition-colors cursor-pointer shrink-0"
             >
-              <RefreshCw size={16} className={(loadingVendors || loadingPayouts) ? "animate-spin" : ""} />
+              <RefreshCw size={16} className={(loadingVendors || loadingWineFarms || loadingPayouts) ? "animate-spin" : ""} />
             </button>
 
             <button
@@ -663,11 +545,11 @@ export default function AdminVendors() {
             }`}
           >
             <Wine size={15} />
-            <span>Partner Wine Farms ({EXCLUSIVE_WINE_FARMS.length})</span>
+            <span>Partner Wine Farms ({wineFarms.length})</span>
             <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
               activeTab === "winefarms" ? "bg-black text-amber-300" : "bg-amber-500/20 text-amber-300 border border-amber-500/30"
             }`}>
-              106 Bottles
+              {totalWineFarmBottles} Bottles
             </span>
           </button>
 
@@ -709,9 +591,24 @@ export default function AdminVendors() {
           </section>
         ) : activeTab === "winefarms" ? (
           <section className="grid gap-3 sm:grid-cols-4">
-            <Metric icon={Wine} label="Partner Wine Estates" value="7 Estates" subtext="France, Italy & South Africa" />
-            <Metric icon={Store} label="Catalog Inventory" value="106 Bottles" subtext="All Export Ready Certified" />
-            <Metric icon={CheckCircle2} label="Export Status" value="100% Active" subtext="B2B Wholesale Portal" />
+            <Metric
+              icon={Wine}
+              label="Published Estates"
+              value={`${wineFarms.length} ${wineFarms.length === 1 ? "Estate" : "Estates"}`}
+              subtext={wineFarmCountriesSummary}
+            />
+            <Metric
+              icon={Store}
+              label="Catalog Inventory"
+              value={`${totalWineFarmBottles} ${totalWineFarmBottles === 1 ? "Bottle" : "Bottles"}`}
+              subtext="Live retail & estate SKUs"
+            />
+            <Metric
+              icon={CheckCircle2}
+              label="Export Status"
+              value={`${exportReadyCount} / ${wineFarms.length} Ready`}
+              subtext="B2B Export Ready verified"
+            />
             <Metric 
               icon={Building2} 
               label="Manage In Products" 
@@ -801,7 +698,7 @@ export default function AdminVendors() {
                           <td className="px-5 py-4">
                             <div className="font-medium text-white flex items-center gap-2">
                               <span>{businessName}</span>
-                              {isPartnerWineFarm(vendor) && (
+                              {publishedEstateVendorIds.has(String(vendor.userId?._id || vendor.userId)) && (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30 uppercase">
                                   🍇 Wine Farm
                                 </span>
@@ -921,14 +818,6 @@ export default function AdminVendors() {
                               </button>
                               <button
                                 type="button"
-                                onClick={() => openPasswordReset(vendor)}
-                                title="Reset Vendor Password"
-                                className="inline-flex items-center justify-center rounded-md border border-amber-500/30 bg-amber-500/10 p-1.5 text-amber-300 hover:bg-amber-500/20 hover:border-amber-500/50 transition cursor-pointer"
-                              >
-                                <KeyRound size={13} />
-                              </button>
-                              <button
-                                type="button"
                                 onClick={() => openQuickEdit(vendor)}
                                 title="Quick Edit Vendor Details"
                                 className="inline-flex items-center justify-center rounded-md border border-white/10 bg-white/5 p-1.5 text-white/70 hover:bg-white/10 hover:border-white/20 hover:text-white transition cursor-pointer"
@@ -960,7 +849,7 @@ export default function AdminVendors() {
           </section>
         )}
 
-        {/* TAB 2: PARTNER WINE FARMS (7 PRODUCERS) */}
+        {/* TAB 2: PUBLISHED PARTNER WINE FARMS */}
         {activeTab === "winefarms" && (
           <div className="space-y-6">
             <section className="overflow-hidden rounded-xl border border-white/10 bg-[#101010]">
@@ -968,10 +857,10 @@ export default function AdminVendors() {
                 <div>
                   <h3 className="font-serif text-lg font-semibold text-white flex items-center gap-2">
                     <Wine size={18} className="text-[#c9a35b]" />
-                    Approved Partner Wine Estates & Distilleries
+                    Published Partner Wine Estates & Distilleries
                   </h3>
                   <p className="text-xs text-white/50 mt-0.5">
-                    Exclusive direct vineyard producers with Gold Export Ready status on Grand Store.
+                    Live vendor estates published to The Grand Store showcase.
                   </p>
                 </div>
                 <button
@@ -979,15 +868,31 @@ export default function AdminVendors() {
                   onClick={() => navigate('/admin/products?farm=exclusives')}
                   className="px-4 py-2 rounded-lg bg-[#c9a35b]/10 border border-[#c9a35b]/30 text-[#e1bd70] hover:bg-[#c9a35b] hover:text-black transition-all text-xs font-bold uppercase tracking-wider flex items-center gap-2"
                 >
-                  <Store size={14} /> View All 106 Wines in Products
+                  <Store size={14} /> View All {totalWineFarmBottles} Wines in Products
                 </button>
               </div>
 
-              {filteredWineFarms.length === 0 ? (
+              {loadingWineFarms ? (
+                <div className="flex min-h-64 items-center justify-center text-sm text-white/50">
+                  Loading published wine farms...
+                </div>
+              ) : wineFarmsError ? (
+                <div className="m-5 rounded-lg border border-red-500/20 bg-red-500/10 p-4 text-sm text-red-200">
+                  {wineFarmsError}
+                </div>
+              ) : filteredWineFarms.length === 0 ? (
                 <div className="flex min-h-64 flex-col items-center justify-center px-5 text-center">
                   <Wine size={30} className="text-white/25" />
-                  <p className="mt-3 font-medium text-white/70">No partner wine farm matches "{search}"</p>
-                  <p className="mt-1 text-sm text-white/40">Try searching another producer or country.</p>
+                  <p className="mt-3 font-medium text-white/70">
+                    {search.trim()
+                      ? `No published wine farm matches "${search}"`
+                      : "No published wine farms found yet"}
+                  </p>
+                  <p className="mt-1 text-sm text-white/40">
+                    {search.trim()
+                      ? "Try searching another producer, region, or country."
+                      : "Estates appear here automatically once a vendor publishes their Estate Profile."}
+                  </p>
                 </div>
               ) : (
                 <div className="overflow-x-auto">
@@ -996,7 +901,7 @@ export default function AdminVendors() {
                       <tr>
                         <th className="px-5 py-4 font-medium">Estate / Producer</th>
                         <th className="px-5 py-4 font-medium">Origin & Terroir</th>
-                        <th className="px-5 py-4 font-medium">Specialty</th>
+                        <th className="px-5 py-4 font-medium">Specialty / Tagline</th>
                         <th className="px-5 py-4 font-medium">Catalog Stock</th>
                         <th className="px-5 py-4 font-medium">Export Status</th>
                         <th className="px-5 py-4 text-right font-medium">Actions</th>
@@ -1004,59 +909,68 @@ export default function AdminVendors() {
                     </thead>
                     <tbody className="divide-y divide-white/[0.07]">
                       {filteredWineFarms.map((farm) => {
-                        const matchedVendor = vendors.find((v) => {
-                          const name = (v.businessInfo?.tradingName || v.businessInfo?.legalName || '').toLowerCase();
-                          return name.includes(farm.name.toLowerCase().split(' ')[0]);
-                        });
+                        const exportBadge = getExportStatusBadge(farm.exportStatus);
+                        const flag = getCountryFlag(farm.country);
                         return (
-                          <tr key={farm.id} className="group hover:bg-white/[0.035] transition">
+                          <tr key={farm._id || farm.slug} className="group hover:bg-white/[0.035] transition">
                             <td className="px-5 py-4">
                               <div className="flex items-center gap-3">
-                                <span className="text-2xl">{farm.flag}</span>
+                                <span className="text-2xl">{flag}</span>
                                 <div>
                                   <div className="font-medium text-white flex items-center gap-2">
-                                    <span>{farm.name}</span>
+                                    <span>{farm.estateName}</span>
                                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-500/10 text-amber-300 border border-amber-500/30 uppercase">
                                       🍇 Wine Farm
                                     </span>
                                   </div>
-                                  <div className="text-xs text-white/40 mt-0.5">{farm.legalName}</div>
+                                  <div className="text-xs text-white/40 mt-0.5">{farm.legalName || farm.email}</div>
                                 </div>
                               </div>
                             </td>
                             <td className="px-5 py-4">
-                              <div className="text-sm text-white/80">{farm.region}</div>
-                              <div className="text-xs text-white/40">{farm.country}</div>
+                              <div className="text-sm text-white/80">{farm.region || "—"}</div>
+                              <div className="text-xs text-white/40">{farm.country || "—"}</div>
                             </td>
                             <td className="px-5 py-4">
-                              <div className="text-xs text-white/70 max-w-xs">{farm.specialty}</div>
+                              <div className="text-xs text-white/70 max-w-xs line-clamp-2">
+                                {farm.tagline || "Published Wine Estate Profile"}
+                              </div>
                             </td>
                             <td className="px-5 py-4">
                               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/5 border border-white/10 text-xs font-semibold text-white">
                                 <Wine size={12} className="text-[#c9a35b]" />
-                                {farm.productsCount} Wines Listed
+                                {farm.productsCount} {farm.productsCount === 1 ? "Wine" : "Wines"} Listed
                               </span>
                             </td>
                             <td className="px-5 py-4">
-                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-500/15 text-amber-300 border border-amber-500/30">
-                                EXPORT READY
+                              <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider border ${exportBadge.className}`}>
+                                {exportBadge.label}
                               </span>
                             </td>
                             <td className="px-5 py-4 text-right">
                               <div className="flex items-center justify-end gap-2">
                                 <button
                                   type="button"
-                                  onClick={() => navigate(`/admin/products?farm=${encodeURIComponent(farm.name)}`)}
-                                  className="px-3 py-1.5 rounded-lg border border-[#c9a35b]/30 bg-[#c9a35b]/10 text-[#e1bd70] hover:bg-[#c9a35b] hover:text-black text-xs font-semibold transition"
-                                  title={`View ${farm.name} wines in Admin Products`}
+                                  onClick={() => navigate(`/admin/products?farm=${encodeURIComponent(farm.slug)}`)}
+                                  className="px-3 py-1.5 rounded-lg border border-[#c9a35b]/30 bg-[#c9a35b]/10 text-[#e1bd70] hover:bg-[#c9a35b] hover:text-black text-xs font-semibold transition cursor-pointer"
+                                  title={`View ${farm.estateName} wines in Admin Products`}
                                 >
                                   View Products ({farm.productsCount})
                                 </button>
-                                {matchedVendor && (
+                                <a
+                                  href={`/estate/${farm.slug}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="p-1.5 rounded-lg border border-white/10 bg-white/5 text-white/60 hover:text-[#e1bd70] hover:border-[#c9a35b]/40 transition"
+                                  title={`Open ${farm.estateName} public estate page`}
+                                >
+                                  <Wine size={14} />
+                                </a>
+                                {farm.vendorDocId && (
                                   <button
                                     type="button"
-                                    onClick={() => navigate(`/admin/vendors/${matchedVendor._id}`)}
-                                    className="p-1.5 rounded-lg border border-white/10 bg-white/5 text-white/60 hover:text-white hover:border-white/20 transition"
+                                    onClick={() => navigate(`/admin/vendors/${farm.vendorDocId}`)}
+                                    className="p-1.5 rounded-lg border border-white/10 bg-white/5 text-white/60 hover:text-white hover:border-white/20 transition cursor-pointer"
                                     title="View Vendor Dossier"
                                   >
                                     <ExternalLink size={14} />
@@ -1594,177 +1508,6 @@ export default function AdminVendors() {
                   )}
                 </button>
               </div>
-            </div>
-          </div>
-        )}
-
-        {/* RESET PASSWORD MODAL */}
-        {vendorForPasswordReset && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-            <div className="relative w-full max-w-md rounded-2xl border border-amber-500/30 bg-[#141414] p-6 shadow-2xl text-left">
-              <div className="flex items-center justify-between pb-4 border-b border-white/10">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400">
-                    <KeyRound size={20} />
-                  </div>
-                  <div>
-                    <h3 className="text-lg font-serif font-bold text-white">Reset Password</h3>
-                    <p className="text-xs text-white/40">Manage authentication for this vendor</p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setVendorForPasswordReset(null)}
-                  className="p-2 rounded-lg text-white/40 hover:text-white hover:bg-white/5 transition cursor-pointer"
-                >
-                  <X size={18} />
-                </button>
-              </div>
-
-              <div className="mt-4 p-3 rounded-lg border border-white/5 bg-white/[0.02]">
-                <div className="text-sm font-medium text-white">
-                  {vendorForPasswordReset.businessInfo?.tradingName || vendorForPasswordReset.businessInfo?.legalName || "Vendor"}
-                </div>
-                <div className="text-xs text-white/40 mt-0.5">
-                  {vendorForPasswordReset.userId?.email || "No email available"}
-                </div>
-              </div>
-
-              {resetPasswordError && (
-                <div className="mt-3 flex items-center gap-2 p-2.5 rounded-lg border border-red-500/30 bg-red-500/10 text-xs text-red-300">
-                  <AlertCircle size={14} className="shrink-0" />
-                  <span>{resetPasswordError}</span>
-                </div>
-              )}
-
-              {/* Tabs */}
-              <div className="mt-5 grid grid-cols-2 gap-2 bg-black/40 p-1 rounded-xl border border-white/10">
-                <button
-                  type="button"
-                  onClick={() => setPasswordResetMode("email")}
-                  className={`py-2 text-xs font-bold uppercase tracking-wider rounded-lg transition cursor-pointer ${
-                    passwordResetMode === "email"
-                      ? "bg-[#c9a35b] text-black shadow"
-                      : "text-white/60 hover:text-white"
-                  }`}
-                >
-                  Email Reset Link
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPasswordResetMode("manual");
-                    if (!resetPasswordValue) {
-                      const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%";
-                      let pass = "";
-                      for (let i = 0; i < 10; i++) pass += chars.charAt(Math.floor(Math.random() * chars.length));
-                      setResetPasswordValue(pass);
-                    }
-                  }}
-                  className={`py-2 text-xs font-bold uppercase tracking-wider rounded-lg transition cursor-pointer ${
-                    passwordResetMode === "manual"
-                      ? "bg-[#c9a35b] text-black shadow"
-                      : "text-white/60 hover:text-white"
-                  }`}
-                >
-                  Set Temporary Password
-                </button>
-              </div>
-
-              {passwordResetMode === "email" ? (
-                <div className="mt-5 space-y-4">
-                  <p className="text-xs text-white/60 leading-5">
-                    Clicking below will dispatch a secure, 1-hour password reset link to <strong>{vendorForPasswordReset.userId?.email}</strong>.
-                  </p>
-                  <div className="pt-2 flex justify-end gap-3">
-                    <button
-                      type="button"
-                      onClick={() => setVendorForPasswordReset(null)}
-                      className="px-4 py-2 rounded-lg border border-white/10 text-xs font-semibold text-white/70 hover:bg-white/5 transition cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      disabled={resetPasswordWorking}
-                      onClick={handleResetPassword}
-                      className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[#c9a35b] text-black text-xs font-bold uppercase tracking-wider hover:bg-[#d8b76f] transition disabled:opacity-50 cursor-pointer shadow-[0_0_15px_rgba(201,163,91,0.2)]"
-                    >
-                      {resetPasswordWorking ? (
-                        <>
-                          <RefreshCw size={13} className="animate-spin" />
-                          <span>Sending...</span>
-                        </>
-                      ) : (
-                        <>
-                          <Mail size={14} />
-                          <span>Send Reset Email</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <form onSubmit={handleResetPassword} className="mt-5 space-y-4">
-                  <div>
-                    <div className="flex items-center justify-between mb-1.5">
-                      <label className="text-[11px] font-semibold uppercase tracking-wider text-white/50">
-                        New Temporary Password
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%";
-                          let pass = "";
-                          for (let i = 0; i < 10; i++) pass += chars.charAt(Math.floor(Math.random() * chars.length));
-                          setResetPasswordValue(pass);
-                        }}
-                        className="text-[10px] uppercase font-bold tracking-wider text-[#c9a35b] hover:underline cursor-pointer"
-                      >
-                        Regenerate
-                      </button>
-                    </div>
-                    <input
-                      type="text"
-                      required
-                      value={resetPasswordValue}
-                      onChange={(e) => setResetPasswordValue(e.target.value)}
-                      className="w-full rounded-lg border border-white/10 bg-[#1a1a1a] px-3.5 py-2.5 text-sm font-mono text-white placeholder:text-white/25 focus:border-[#c9a35b] outline-none"
-                    />
-                    <p className="mt-2 text-[11px] text-white/40 flex items-center gap-1.5">
-                      <Lock size={12} className="text-emerald-400" />
-                      <span>Vendor must change this upon their next login.</span>
-                    </p>
-                  </div>
-
-                  <div className="pt-2 flex justify-end gap-3 border-t border-white/10">
-                    <button
-                      type="button"
-                      onClick={() => setVendorForPasswordReset(null)}
-                      className="px-4 py-2 rounded-lg border border-white/10 text-xs font-semibold text-white/70 hover:bg-white/5 transition cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={resetPasswordWorking}
-                      className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[#c9a35b] text-black text-xs font-bold uppercase tracking-wider hover:bg-[#d8b76f] transition disabled:opacity-50 cursor-pointer shadow-[0_0_15px_rgba(201,163,91,0.2)]"
-                    >
-                      {resetPasswordWorking ? (
-                        <>
-                          <RefreshCw size={13} className="animate-spin" />
-                          <span>Saving...</span>
-                        </>
-                      ) : (
-                        <>
-                          <KeyRound size={14} />
-                          <span>Set Password</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </form>
-              )}
             </div>
           </div>
         )}

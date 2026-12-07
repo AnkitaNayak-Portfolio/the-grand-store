@@ -175,8 +175,16 @@ export default function OnboardingWizard() {
   const { user, googleLogin } = useAuth();
   const { country_code } = useGeoLocation();
   const navigate = useNavigate();
-  
-  const isLocal = country_code === 'ZA';
+
+  // Allows manual toggle between South Africa Local (10-step) and International Exporter (9-step)
+  const [vendorMode, setVendorMode] = useState(null);
+  const isLocal = vendorMode !== null ? vendorMode === 'local' : country_code === 'ZA';
+  const [availableCategories, setAvailableCategories] = useState(['Whisky', 'Wine', 'Spirits']);
+  const [commercialTerms, setCommercialTerms] = useState({
+    registrationFee: 2500,
+    monthlyFee: 500,
+    commissionPct: 15,
+  });
 
   const steps = useMemo(() => {
     if (isLocal) {
@@ -244,6 +252,27 @@ export default function OnboardingWizard() {
       setAccountInfo({ name: user.name || '', email: user.email || '', password: '' });
     }
 
+    // Load active categories and live commercial fee terms
+    Promise.all([
+      api.get('/categories').catch(() => null),
+      api.get('/settings/public').catch(() => null),
+    ]).then(([catRes, settingsRes]) => {
+      const apiCats = Array.isArray(catRes?.data?.data)
+        ? catRes.data.data.map((c) => c?.name).filter(Boolean)
+        : [];
+      if (apiCats.length > 0) {
+        setAvailableCategories(Array.from(new Set(['Whisky', 'Wine', 'Spirits', ...apiCats])));
+      }
+      const s = settingsRes?.data;
+      if (s) {
+        setCommercialTerms({
+          registrationFee: Number(s.vendorRegistrationFee) > 0 ? Number(s.vendorRegistrationFee) : 2500,
+          monthlyFee: s.vendorMonthlyMaintenanceFee !== undefined ? Number(s.vendorMonthlyMaintenanceFee) : 500,
+          commissionPct: s.marketplaceCommissionPct !== undefined ? Number(s.marketplaceCommissionPct) : 15,
+        });
+      }
+    });
+
     const fetchVendorData = async () => {
       let hasBackendData = false;
       try {
@@ -253,6 +282,7 @@ export default function OnboardingWizard() {
             const { data } = await api.get('/vendor/onboarding');
             if (data && data.businessInfo) {
               hasBackendData = true;
+              if (data.vendorType === 'local' || data.vendorType === 'international') setVendorMode(data.vendorType);
               if (data.sellingCapabilities) setSellingCapabilities(data.sellingCapabilities);
               if (data.businessInfo) setBusinessInfo(data.businessInfo);
               if (data.kycInfo) setKycInfo(data.kycInfo);
@@ -280,7 +310,12 @@ export default function OnboardingWizard() {
           const data = JSON.parse(savedData);
           const belongsToCurrentUser = !user || !data.userId || data.userId === user._id || data.accountInfo?.email === user.email;
           if (!hasBackendData || belongsToCurrentUser) {
-            if (data.currentStep) setCurrentStep(data.currentStep);
+            const resolvedMode = data.vendorMode === 'local' || data.vendorMode === 'international'
+              ? data.vendorMode
+              : null;
+            if (resolvedMode) setVendorMode(resolvedMode);
+            const maxStepForMode = (resolvedMode ? resolvedMode === 'local' : country_code === 'ZA') ? 10 : 9;
+            if (data.currentStep) setCurrentStep(Math.min(Math.max(1, Number(data.currentStep) || 1), maxStepForMode));
             if (data.sellingCapabilities) setSellingCapabilities(data.sellingCapabilities);
             if (data.accountInfo && !user) setAccountInfo(data.accountInfo);
             if (data.businessInfo) setBusinessInfo(data.businessInfo);
@@ -312,6 +347,7 @@ export default function OnboardingWizard() {
     if (loading) return;
     localStorage.setItem('vendor-onboarding-draft', JSON.stringify({
       userId: user?._id,
+      vendorMode,
       currentStep,
       sellingCapabilities,
       accountInfo,
@@ -329,7 +365,12 @@ export default function OnboardingWizard() {
       logisticsInfo,
       storyInfo,
     }));
-  }, [loading, user?._id, currentStep, sellingCapabilities, accountInfo, businessInfo, kycInfo, taxInfo, licenceInfo, customsInfo, bankingInfo, productCategories, deliveryInfo, agreements, credentialsInfo, marketInfo, logisticsInfo, storyInfo]);
+  }, [loading, user?._id, vendorMode, currentStep, sellingCapabilities, accountInfo, businessInfo, kycInfo, taxInfo, licenceInfo, customsInfo, bankingInfo, productCategories, deliveryInfo, agreements, credentialsInfo, marketInfo, logisticsInfo, storyInfo]);
+
+  const handleSwitchVendorMode = (mode) => {
+    setVendorMode(mode);
+    setCurrentStep((prev) => Math.min(prev, mode === 'local' ? 10 : 9));
+  };
 
   const uploadFile = async (file) => {
     const formData = new FormData();
@@ -364,7 +405,7 @@ export default function OnboardingWizard() {
           return !!(bankingInfo.bankName && bankingInfo.accountName && bankingInfo.accountNumber && bankingInfo.branchCode);
         case 8:
           if (productCategories.length === 0) return false;
-          if (productCategories.includes('Wine') && !licenceInfo.wlaDocumentUrl) return false;
+          if (productCategories.some((c) => /wine/i.test(c)) && !licenceInfo.wlaDocumentUrl) return false;
           return true;
         case 9:
           return !!(deliveryInfo.fulfillmentMethod && deliveryInfo.dispatchLocation && deliveryInfo.processingTime);
@@ -418,6 +459,7 @@ export default function OnboardingWizard() {
     const dataToSave = {
       currentStep: currentStep + 1,
       userId: user?._id,
+      vendorMode,
       sellingCapabilities,
       accountInfo, businessInfo, kycInfo, taxInfo, licenceInfo, customsInfo, bankingInfo, productCategories, deliveryInfo, agreements,
       credentialsInfo, marketInfo, logisticsInfo, storyInfo
@@ -489,7 +531,37 @@ export default function OnboardingWizard() {
       <div className="max-w-4xl mx-auto relative z-10">
         <div className="mb-6 text-center">
           <h1 className="text-[#eee8dd] font-serif text-4xl font-medium mb-4">Become a Grand Store Vendor</h1>
-          <p className="text-[#918a7f] max-w-xl mx-auto">Sell your wines and spirits to customers across South Africa. Application takes approximately 10–15 minutes.</p>
+          <p className="text-[#918a7f] max-w-xl mx-auto">
+            {isLocal
+              ? 'Sell your wines and spirits to customers across South Africa. Application takes approximately 10–15 minutes.'
+              : 'Partner with The Grand Store to export and sell fine wines & rare spirits into South Africa and global collector markets. Application takes approximately 10–15 minutes.'}
+          </p>
+
+          {/* Application Region Path Switcher */}
+          <div className="mt-5 inline-flex items-center gap-1 p-1 rounded-full bg-white/[0.04] border border-white/10">
+            <button
+              type="button"
+              onClick={() => handleSwitchVendorMode('local')}
+              className={`px-4 py-1.5 rounded-full text-xs font-semibold uppercase tracking-wider transition-all ${
+                isLocal
+                  ? 'bg-[#c9a35b] text-black shadow-sm'
+                  : 'text-[#bdb5a6] hover:text-white'
+              }`}
+            >
+              South Africa (Local)
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSwitchVendorMode('international')}
+              className={`px-4 py-1.5 rounded-full text-xs font-semibold uppercase tracking-wider transition-all ${
+                !isLocal
+                  ? 'bg-[#c9a35b] text-black shadow-sm'
+                  : 'text-[#bdb5a6] hover:text-white'
+              }`}
+            >
+              International Exporter
+            </button>
+          </div>
         </div>
 
         {/* Progress Bar */}
@@ -721,8 +793,8 @@ export default function OnboardingWizard() {
               <div className="animate-in fade-in slide-in-from-bottom-4">
                 <h2 className="text-2xl text-[#eee8dd] mb-6">Products & Inventory</h2>
                 <p className="text-[#918a7f] mb-4">Select the categories you intend to sell:</p>
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
-                  {['Whisky', 'Wine', 'Spirits'].map(cat => (
+                <div className="grid grid-cols-2 md:grid-cols-3 gap-4 mb-8">
+                  {availableCategories.map(cat => (
                     <label key={cat} className="flex items-center gap-2 text-[#eee8dd] p-3 border border-white/5 rounded-md hover:border-white/20 cursor-pointer">
                       <input type="checkbox" checked={productCategories.includes(cat)} 
                              onChange={(e) => {
@@ -734,7 +806,7 @@ export default function OnboardingWizard() {
                   ))}
                 </div>
                 
-                {productCategories.includes('Wine') && (
+                {productCategories.some((c) => /wine/i.test(c)) && (
                   <div className="animate-in fade-in bg-white/5 p-6 rounded-lg border border-[#c9a35b]/30">
                     <h3 className="text-lg text-[#e1bd70] mb-4">Wine Selling Requirements</h3>
                     <p className="text-[#918a7f] mb-4 text-sm">Because you selected Wine, you are required to upload a Wholesale Liquor Authority (WLA) document.</p>
@@ -827,6 +899,26 @@ export default function OnboardingWizard() {
                   </p>
                 </div>
 
+                {/* Commercial Terms Overview */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="rounded-lg border border-[#c9a35b]/25 bg-[#c9a35b]/5 p-3">
+                    <div className="text-[10px] font-bold uppercase tracking-widest text-[#bdb5a6]">Once-off Onboarding</div>
+                    <div className="mt-1 text-base font-serif text-[#e1bd70]">R{commercialTerms.registrationFee.toLocaleString()}</div>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-black/40 p-3">
+                    <div className="text-[10px] font-bold uppercase tracking-widest text-[#bdb5a6]">Monthly Maintenance</div>
+                    <div className="mt-1 text-base font-serif text-[#eee8dd]">R{commercialTerms.monthlyFee.toLocaleString()}/mo</div>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-black/40 p-3">
+                    <div className="text-[10px] font-bold uppercase tracking-widest text-[#bdb5a6]">Commission Rate</div>
+                    <div className="mt-1 text-base font-serif text-[#eee8dd]">{commercialTerms.commissionPct}%</div>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-black/40 p-3">
+                    <div className="text-[10px] font-bold uppercase tracking-widest text-[#bdb5a6]">Settlement Window</div>
+                    <div className="mt-1 text-base font-serif text-[#eee8dd]">7 Business Days</div>
+                  </div>
+                </div>
+
                 {/* Scrollable Legal Contract Window */}
                 <div className="bg-[#080706] border border-white/10 rounded-lg p-5 max-h-64 overflow-y-auto space-y-4 text-xs text-[#a39c91] leading-relaxed custom-scrollbar">
                   <div>
@@ -850,7 +942,7 @@ export default function OnboardingWizard() {
                   <div>
                     <h4 className="font-semibold text-white uppercase tracking-wider text-[11px] mb-1">4. Commission, Settlements &amp; Financial Accounting</h4>
                     <p>
-                      Platform commissions shall be reconciled automatically per Section 5 accounting rules. Vendor payouts are disbursed via electronic funds transfer (EFT) to the verified merchant bank account on the chosen settlement cycle.
+                      Upon application approval, a once-off onboarding &amp; verification fee of <strong>R{commercialTerms.registrationFee.toLocaleString()}</strong> is payable to activate your storefront, followed by a recurring monthly maintenance fee of <strong>R{commercialTerms.monthlyFee.toLocaleString()}/month</strong> starting 30 days after activation. Completed marketplace orders incur a <strong>{commercialTerms.commissionPct}%</strong> platform commission reconciled automatically per Section 5 accounting rules. Net vendor payouts are disbursed via electronic funds transfer (EFT) to the verified merchant bank account within 7 business days on the selected settlement cycle.
                     </p>
                   </div>
                   <div>

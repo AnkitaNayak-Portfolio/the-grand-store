@@ -800,6 +800,12 @@ export default function AdminSettings() {
             </div>
             <div className="space-y-6">
               <FeeRow 
+                label="Vendor Registration Fee (Once-off)" 
+                field="vendorRegistrationFee" 
+                isAmount={true} 
+                note="One-time onboarding fee charged after a vendor application is approved (default R2,500)" 
+              />
+              <FeeRow 
                 label="Monthly Maintenance Fee" 
                 field="vendorMonthlyMaintenanceFee" 
                 isAmount={true} 

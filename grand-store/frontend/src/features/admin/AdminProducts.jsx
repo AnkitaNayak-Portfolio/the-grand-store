@@ -8,27 +8,7 @@ import {
 } from 'lucide-react';
 import Price from '../../components/ui/Price';
 import BarcodeImageModal from '../../components/BarcodeImageModal';
-
-const EXCLUSIVE_WINE_FARMS = [
-  { id: 'bruno-andreu', name: 'Bruno Andreu', country: 'France', match: /bruno\s*andr/i },
-  { id: 'dogliotti-1870', name: 'Dogliotti 1870', country: 'Italy', match: /dogliotti/i },
-  { id: 'giuliani-vini', name: 'GIULIANI Vini', country: 'Italy', match: /giuliani/i },
-  { id: 'cantina-del-conte', name: 'Cantina del Conte', country: 'Italy', match: /cantina\s*del/i },
-  { id: 'maison-dobbe', name: 'Maison Dobbé', country: 'France', match: /dobb/i },
-  { id: 'tesselaarsdal', name: 'Tesselaarsdal Wines', country: 'South Africa', match: /tessel?aarsdal/i },
-  { id: 'long-dog', name: 'Long Dog Wines', country: 'South Africa', match: /long\s*dog/i },
-];
-
-const getProductWineFarm = (product) => {
-  const brand = String(product.brand || '');
-  const name = String(product.name || '');
-  for (const farm of EXCLUSIVE_WINE_FARMS) {
-    if (farm.match.test(brand) || farm.match.test(name)) {
-      return farm;
-    }
-  }
-  return null;
-};
+import { findWineFarmByParam, findWineFarmForProduct } from './wineFarmHelpers';
 
 const getProductBarcodes = (product) => {
   let single = product.barcode || product.ean || product.ean13 || product.identity?.barcode || product.identity?.ean;
@@ -108,31 +88,45 @@ export default function AdminProducts() {
   const initialFarmParam = searchParams.get('farm');
 
   const [products, setProducts] = useState([]);
+  const [wineFarms, setWineFarms] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [selectedWineFarm, setSelectedWineFarm] = useState(() => {
     if (!initialFarmParam) return 'All';
-    const matchFarm = EXCLUSIVE_WINE_FARMS.find(
-      (f) => f.id === initialFarmParam || f.name.toLowerCase() === initialFarmParam.toLowerCase()
-    );
-    return matchFarm ? matchFarm.name : (initialFarmParam === 'exclusives' ? 'EXCLUSIVES_ALL' : 'All');
+    return initialFarmParam === 'exclusives' ? 'EXCLUSIVES_ALL' : initialFarmParam;
   });
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [searchTerm, setSearchTerm] = useState('');
   const [copiedBarcode, setCopiedBarcode] = useState(null);
   const [selectedBarcodeProduct, setSelectedBarcodeProduct] = useState(null);
 
+  const selectedFarmSelectValue = useMemo(() => {
+    if (selectedWineFarm === 'All' || selectedWineFarm === 'EXCLUSIVES_ALL') {
+      return selectedWineFarm;
+    }
+    const matched = findWineFarmByParam(selectedWineFarm, wineFarms);
+    return matched ? matched.slug : selectedWineFarm;
+  }, [selectedWineFarm, wineFarms]);
+
+  useEffect(() => {
+    if (!initialFarmParam) {
+      setSelectedWineFarm('All');
+    } else {
+      setSelectedWineFarm(initialFarmParam === 'exclusives' ? 'EXCLUSIVES_ALL' : initialFarmParam);
+    }
+  }, [initialFarmParam]);
+
   const wineFarmFilteredProducts = useMemo(() => {
     if (selectedWineFarm === 'All') return products;
     if (selectedWineFarm === 'EXCLUSIVES_ALL') {
-      return products.filter((product) => getProductWineFarm(product) !== null);
+      return products.filter((product) => findWineFarmForProduct(product, wineFarms) !== null);
     }
-    const farm = EXCLUSIVE_WINE_FARMS.find((f) => f.name === selectedWineFarm || f.id === selectedWineFarm);
+    const farm = findWineFarmByParam(selectedWineFarm, wineFarms);
     if (farm) {
-      return products.filter((product) => farm.match.test(product.brand || '') || farm.match.test(product.name || ''));
+      return products.filter((product) => findWineFarmForProduct(product, [farm]) !== null);
     }
-    return products;
-  }, [products, selectedWineFarm]);
+    return wineFarms.length > 0 ? [] : products;
+  }, [products, selectedWineFarm, wineFarms]);
 
   const categories = useMemo(
     () => ['All', ...new Set(wineFarmFilteredProducts.map((product) => product.type || 'Other'))],
@@ -165,10 +159,14 @@ export default function AdminProducts() {
       return;
     }
 
-    const fetchProducts = async () => {
+    const fetchProductsAndEstates = async () => {
       try {
-        const res = await api.get(`/products/vendor/me`);
-        setProducts(res.data);
+        const [productsRes, estatesRes] = await Promise.all([
+          api.get(`/products/vendor/me`),
+          api.get(`/estates/admin/published`).catch(() => ({ data: [] })),
+        ]);
+        setProducts(Array.isArray(productsRes.data) ? productsRes.data : []);
+        setWineFarms(Array.isArray(estatesRes.data) ? estatesRes.data : []);
       } catch (err) {
         console.error(err);
         setError('Failed to load your retail products.');
@@ -177,7 +175,7 @@ export default function AdminProducts() {
       }
     };
 
-    fetchProducts();
+    fetchProductsAndEstates();
   }, [user, navigate]);
 
   const handleDeleteProduct = async (id) => {
@@ -281,16 +279,16 @@ export default function AdminProducts() {
 
             {/* Farm Filter */}
             <select 
-              value={selectedWineFarm} 
+              value={selectedFarmSelectValue} 
               onChange={(e) => setSelectedWineFarm(e.target.value)}
               aria-label="Filter products by Wine Farm"
               className="bg-[#141311] border border-amber-500/30 text-[#e1bd70] text-xs rounded-lg focus:ring-[#c9a35b] focus:border-[#c9a35b] block py-1.5 px-2.5 transition-colors font-medium max-w-[175px] truncate cursor-pointer"
             >
               <option value="All">All Vendors & Farms</option>
-              <option value="EXCLUSIVES_ALL">🍷 All 7 Partner Wine Farms</option>
-              {EXCLUSIVE_WINE_FARMS.map((farm) => (
-                <option key={farm.id} value={farm.name}>
-                  🍇 {farm.name} ({farm.country})
+              <option value="EXCLUSIVES_ALL">🍷 All {wineFarms.length} Partner Wine Farms</option>
+              {wineFarms.map((farm) => (
+                <option key={farm.slug} value={farm.slug}>
+                  🍇 {farm.estateName} ({farm.country || 'Global'})
                 </option>
               ))}
             </select>
@@ -400,10 +398,10 @@ export default function AdminProducts() {
                             <div className="flex flex-wrap items-center gap-2 mt-1">
                               <p className="text-[10px] text-[var(--color-ivory-muted)] tracking-widest uppercase">{product.brand ? `${product.brand} • ` : ''}{product.type}</p>
                               {(() => {
-                                const farm = getProductWineFarm(product);
+                                const farm = findWineFarmForProduct(product, wineFarms);
                                 return farm ? (
                                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[9.5px] font-bold tracking-wider bg-amber-500/15 text-amber-300 border border-amber-500/30 uppercase">
-                                    🍇 Wine Farm: {farm.name}
+                                    🍇 Wine Farm: {farm.estateName}
                                   </span>
                                 ) : null;
                               })()}

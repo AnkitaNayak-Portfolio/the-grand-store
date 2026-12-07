@@ -5,7 +5,7 @@ import { useAuth } from "../../context/AuthContext";
 import { 
   Users, Building2, TrendingUp, DollarSign, Activity, 
   Search, X, ExternalLink, Edit, Barcode, Copy, Check, 
-  Package, Filter, ArrowRight, Sparkles, Trash2, Loader2 
+  Package, Filter, ArrowRight, Sparkles, Trash2, Loader2, Clock 
 } from "lucide-react";
 import Price from "../../components/ui/Price";
 import AdminFinancials from "./AdminFinancials"; // We reuse the detailed ledger here!
@@ -206,6 +206,7 @@ export default function AdminDashboard() {
     { label: "Total GS Commission", value: formatR(stats.totalCommission), icon: DollarSign, color: "text-[var(--color-gold)]" },
     { label: "Registered Users", value: stats.totalUsers, icon: Users, color: "text-blue-400" },
     { label: "Approved Vendors", value: stats.totalVendors, icon: Building2, color: "text-purple-400" },
+    { label: "Pending Vendors", value: stats.pendingVendors || 0, icon: Clock, color: stats.pendingVendors > 0 ? "text-amber-400" : "text-white/60", href: "/admin/vendors" },
   ];
 
   return (
@@ -474,10 +475,32 @@ export default function AdminDashboard() {
         )}
       </section>
 
+      {/* Pending Vendor Alert Banner */}
+      {(stats.pendingVendors || 0) > 0 && (
+        <div
+          onClick={() => navigate('/admin/vendors')}
+          className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 cursor-pointer hover:bg-amber-500/15 transition-all"
+        >
+          <div className="flex items-center gap-3 text-sm text-amber-200">
+            <Clock size={18} className="text-amber-400 shrink-0" />
+            <span>
+              <strong>{stats.pendingVendors}</strong> vendor {stats.pendingVendors === 1 ? 'application is' : 'applications are'} awaiting admin review &amp; approval.
+            </span>
+          </div>
+          <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-widest text-amber-300 shrink-0">
+            Review Applications <ArrowRight size={14} />
+          </span>
+        </div>
+      )}
+
       {/* KPI Cards */}
-      <section className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <section className="grid grid-cols-2 md:grid-cols-5 gap-4">
         {kpis.map((kpi, i) => (
-          <div key={i} className="p-5 bg-[#0a0a0a] border border-white/10 rounded-2xl group hover:border-white/20 transition-all">
+          <div
+            key={i}
+            onClick={() => kpi.href && navigate(kpi.href)}
+            className={`p-5 bg-[#0a0a0a] border border-white/10 rounded-2xl group hover:border-white/20 transition-all ${kpi.href ? 'cursor-pointer hover:border-amber-500/40' : ''}`}
+          >
             <div className="flex items-center gap-2 text-[10px] uppercase tracking-widest text-[var(--color-ivory-muted)] mb-3">
               <kpi.icon size={14} className={kpi.color} /> {kpi.label}
             </div>

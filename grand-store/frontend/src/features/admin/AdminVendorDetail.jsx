@@ -31,8 +31,6 @@ import {
   UserRound,
   X,
   Trash2,
-  KeyRound,
-  Lock,
 } from "lucide-react";
 import api from "../../api";
 import VendorPayoutModal from "./VendorPayoutModal";
@@ -190,13 +188,6 @@ export default function AdminVendorDetail() {
   // Toggle Active State
   const [togglingActive, setTogglingActive] = useState(false);
 
-  // Password Reset State
-  const [showPasswordResetModal, setShowPasswordResetModal] = useState(false);
-  const [passwordResetMode, setPasswordResetMode] = useState("email");
-  const [resetPasswordValue, setResetPasswordValue] = useState("");
-  const [resetPasswordWorking, setResetPasswordWorking] = useState(false);
-  const [resetPasswordError, setResetPasswordError] = useState("");
-
   const handleToggleActive = async () => {
     if (!vendor) return;
     try {
@@ -219,41 +210,21 @@ export default function AdminVendorDetail() {
     }
   };
 
-  const handleResetPassword = async (e) => {
-    if (e) e.preventDefault();
-    if (!vendor) return;
-    setResetPasswordError("");
-
-    if (passwordResetMode === "manual") {
-      if (!resetPasswordValue || resetPasswordValue.length < 6) {
-        setResetPasswordError("Password must be at least 6 characters.");
-        return;
-      }
-    }
-
-    try {
-      setResetPasswordWorking(true);
-      const { data } = await api.post(`/admin/vendors/${vendor._id}/reset-password`, {
-        action: passwordResetMode === "manual" ? "set_manual" : "send_email",
-        password: resetPasswordValue
-      });
-      setMessage(data.message || "Password action completed.");
-      setShowPasswordResetModal(false);
-      setResetPasswordValue("");
-      setTimeout(() => setMessage(""), 6000);
-    } catch (err) {
-      setResetPasswordError(err.response?.data?.message || err.message || "Failed to reset password.");
-    } finally {
-      setResetPasswordWorking(false);
-    }
-  };
-
   const fetchVendor = useCallback(async () => {
     try {
       setError("");
-      const { data } = await api.get(`/admin/vendors/${id}`);
+      const [{ data }, settingsRes] = await Promise.all([
+        api.get(`/admin/vendors/${id}`),
+        api.get('/settings/public').catch(() => null),
+      ]);
       setVendor(data);
-      setFee(String(data.registrationFee ?? 2500));
+      const configuredDefaultFee = Number(settingsRes?.data?.vendorRegistrationFee) > 0
+        ? Number(settingsRes.data.vendorRegistrationFee)
+        : 2500;
+      const resolvedFee = Number(data.registrationFee) > 0
+        ? Number(data.registrationFee)
+        : (data.status === 'pending_approval' ? configuredDefaultFee : Number(data.registrationFee ?? configuredDefaultFee));
+      setFee(String(resolvedFee));
     } catch (err) {
       setError(err.response?.data?.message || "Unable to load this vendor application.");
     } finally {
@@ -1261,18 +1232,6 @@ export default function AdminVendorDetail() {
                 {vendor.status !== "suspended" && <button disabled={Boolean(working)} onClick={() => updateStatus("suspended")} className="inline-flex items-center justify-center gap-2 rounded-lg border border-orange-500/25 px-3 py-2.5 text-xs font-semibold text-orange-200/80 hover:bg-orange-500/10"><Clock3 size={14} /> Suspend vendor</button>}
                 <button
                   type="button"
-                  onClick={() => {
-                    setPasswordResetMode("email");
-                    setResetPasswordValue("");
-                    setResetPasswordError("");
-                    setShowPasswordResetModal(true);
-                  }}
-                  className="inline-flex items-center justify-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs font-bold uppercase tracking-wider text-amber-300 hover:bg-amber-500/20 hover:border-amber-500/50 transition cursor-pointer"
-                >
-                  <KeyRound size={14} /> Reset Vendor Password
-                </button>
-                <button
-                  type="button"
                   disabled={Boolean(working) || deletingVendor}
                   onClick={() => {
                     setDeleteError("");
@@ -1569,177 +1528,6 @@ export default function AdminVendorDetail() {
                 )}
               </button>
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* RESET PASSWORD MODAL */}
-      {showPasswordResetModal && vendor && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-          <div className="relative w-full max-w-md rounded-2xl border border-amber-500/30 bg-[#141414] p-6 shadow-2xl text-left">
-            <div className="flex items-center justify-between pb-4 border-b border-white/10">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400">
-                  <KeyRound size={20} />
-                </div>
-                <div>
-                  <h3 className="text-lg font-serif font-bold text-white">Reset Password</h3>
-                  <p className="text-xs text-white/40">Manage authentication for this vendor</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowPasswordResetModal(false)}
-                className="p-2 rounded-lg text-white/40 hover:text-white hover:bg-white/5 transition cursor-pointer"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="mt-4 p-3 rounded-lg border border-white/5 bg-white/[0.02]">
-              <div className="text-sm font-medium text-white">
-                {vendor.businessInfo?.tradingName || vendor.businessInfo?.legalName || "Vendor"}
-              </div>
-              <div className="text-xs text-white/40 mt-0.5">
-                {vendor.userId?.email || "No email available"}
-              </div>
-            </div>
-
-            {resetPasswordError && (
-              <div className="mt-3 flex items-center gap-2 p-2.5 rounded-lg border border-red-500/30 bg-red-500/10 text-xs text-red-300">
-                <AlertCircle size={14} className="shrink-0" />
-                <span>{resetPasswordError}</span>
-              </div>
-            )}
-
-            {/* Tabs */}
-            <div className="mt-5 grid grid-cols-2 gap-2 bg-black/40 p-1 rounded-xl border border-white/10">
-              <button
-                type="button"
-                onClick={() => setPasswordResetMode("email")}
-                className={`py-2 text-xs font-bold uppercase tracking-wider rounded-lg transition cursor-pointer ${
-                  passwordResetMode === "email"
-                    ? "bg-[#c9a35b] text-black shadow"
-                    : "text-white/60 hover:text-white"
-                }`}
-              >
-                Email Reset Link
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setPasswordResetMode("manual");
-                  if (!resetPasswordValue) {
-                    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%";
-                    let pass = "";
-                    for (let i = 0; i < 10; i++) pass += chars.charAt(Math.floor(Math.random() * chars.length));
-                    setResetPasswordValue(pass);
-                  }
-                }}
-                className={`py-2 text-xs font-bold uppercase tracking-wider rounded-lg transition cursor-pointer ${
-                  passwordResetMode === "manual"
-                    ? "bg-[#c9a35b] text-black shadow"
-                    : "text-white/60 hover:text-white"
-                }`}
-              >
-                Set Temporary Password
-              </button>
-            </div>
-
-            {passwordResetMode === "email" ? (
-              <div className="mt-5 space-y-4">
-                <p className="text-xs text-white/60 leading-5">
-                  Clicking below will dispatch a secure, 1-hour password reset link to <strong>{vendor.userId?.email}</strong>.
-                </p>
-                <div className="pt-2 flex justify-end gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setShowPasswordResetModal(false)}
-                    className="px-4 py-2 rounded-lg border border-white/10 text-xs font-semibold text-white/70 hover:bg-white/5 transition cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    disabled={resetPasswordWorking}
-                    onClick={handleResetPassword}
-                    className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[#c9a35b] text-black text-xs font-bold uppercase tracking-wider hover:bg-[#d8b76f] transition disabled:opacity-50 cursor-pointer shadow-[0_0_15px_rgba(201,163,91,0.2)]"
-                  >
-                    {resetPasswordWorking ? (
-                      <>
-                        <RefreshCw size={13} className="animate-spin" />
-                        <span>Sending...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Mail size={14} />
-                        <span>Send Reset Email</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <form onSubmit={handleResetPassword} className="mt-5 space-y-4">
-                <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label className="text-[11px] font-semibold uppercase tracking-wider text-white/50">
-                      New Temporary Password
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%";
-                        let pass = "";
-                        for (let i = 0; i < 10; i++) pass += chars.charAt(Math.floor(Math.random() * chars.length));
-                        setResetPasswordValue(pass);
-                      }}
-                      className="text-[10px] uppercase font-bold tracking-wider text-[#c9a35b] hover:underline cursor-pointer"
-                    >
-                      Regenerate
-                    </button>
-                  </div>
-                  <input
-                    type="text"
-                    required
-                    value={resetPasswordValue}
-                    onChange={(e) => setResetPasswordValue(e.target.value)}
-                    className="w-full rounded-lg border border-white/10 bg-[#1a1a1a] px-3.5 py-2.5 text-sm font-mono text-white placeholder:text-white/25 focus:border-[#c9a35b] outline-none"
-                  />
-                  <p className="mt-2 text-[11px] text-white/40 flex items-center gap-1.5">
-                    <Lock size={12} className="text-emerald-400" />
-                    <span>Vendor must change this upon their next login.</span>
-                  </p>
-                </div>
-
-                <div className="pt-2 flex justify-end gap-3 border-t border-white/10">
-                  <button
-                    type="button"
-                    onClick={() => setShowPasswordResetModal(false)}
-                    className="px-4 py-2 rounded-lg border border-white/10 text-xs font-semibold text-white/70 hover:bg-white/5 transition cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={resetPasswordWorking}
-                    className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[#c9a35b] text-black text-xs font-bold uppercase tracking-wider hover:bg-[#d8b76f] transition disabled:opacity-50 cursor-pointer shadow-[0_0_15px_rgba(201,163,91,0.2)]"
-                  >
-                    {resetPasswordWorking ? (
-                      <>
-                        <RefreshCw size={13} className="animate-spin" />
-                        <span>Saving...</span>
-                      </>
-                    ) : (
-                      <>
-                        <KeyRound size={14} />
-                        <span>Set Password</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </form>
-            )}
           </div>
         </div>
       )}

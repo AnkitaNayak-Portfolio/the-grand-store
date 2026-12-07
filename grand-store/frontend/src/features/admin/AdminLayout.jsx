@@ -3,19 +3,51 @@ import { useNavigate, useLocation, Navigate, Outlet } from 'react-router-dom';
 import { LayoutDashboard, Users, Building2, Gavel, Wallet, Settings, Menu, X, LogOut, ArrowLeft, Star, Package, ShoppingBag, Tv, Mail, Activity, Briefcase, Shield, Gem, Award, MessageSquare, Bot, CalendarCheck, Tag, Layers, Flame, Wine, UserCheck, GraduationCap, Home, Compass, BookOpen, Crown, Coins, Bell } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../api';
+import NotificationBell from '../../components/NotificationBell';
 
 export default function AdminLayout() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [wineFarmCount, setWineFarmCount] = useState(null);
+
+  const isAdmin = user?.role === 'admin' || user?.role === 'super_admin';
+
+  useEffect(() => {
+    if (!isAdmin) return undefined;
+    let active = true;
+    const fetchWineFarmCount = () => {
+      api
+        .get('/estates/admin/published')
+        .then((res) => {
+          if (active && Array.isArray(res.data)) {
+            setWineFarmCount(res.data.length);
+          }
+        })
+        .catch(() => {});
+    };
+
+    fetchWineFarmCount();
+    const handleCountUpdate = (event) => {
+      if (typeof event?.detail === 'number') {
+        setWineFarmCount(event.detail);
+      } else {
+        fetchWineFarmCount();
+      }
+    };
+    window.addEventListener('admin:estates-count', handleCountUpdate);
+    return () => {
+      active = false;
+      window.removeEventListener('admin:estates-count', handleCountUpdate);
+    };
+  }, [isAdmin, location.pathname, location.search]);
 
   // Allow admin, accountant, and product_manager users
   if (!user || !['admin', 'super_admin', 'accountant', 'product_manager'].includes(user.role)) {
     return <Navigate to="/admin/login" replace />;
   }
 
-  const isAdmin = user.role === 'admin' || user.role === 'super_admin';
   const isAccountant = user.role === 'accountant' || isAdmin;
   const isProductManager = user.role === 'product_manager' || isAdmin;
 
@@ -66,6 +98,7 @@ export default function AdminLayout() {
           </div>
         </div>
         <div className="flex items-center gap-2 sm:gap-4 md:gap-6">
+          <NotificationBell />
           <button
             onClick={() => navigate('/')}
             className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full bg-white/[0.05] border border-white/10 hover:border-gold/40 hover:bg-gold/10 text-xs text-[var(--color-ivory)] hover:text-gold-gradient transition-all active:scale-95 shadow-sm"
@@ -131,7 +164,7 @@ export default function AdminLayout() {
                   <Building2 size={16} /> Vendor Management
                 </button>
                 <button onClick={() => handleNavigate('/admin/vendors?tab=winefarms')} className={navItemClass('/admin/vendors?tab=winefarms')}>
-                  <Wine size={16} /> Partner Wine Farms (7)
+                  <Wine size={16} /> Partner Wine Farms{wineFarmCount !== null ? ` (${wineFarmCount})` : ''}
                 </button>
                 <button onClick={() => handleNavigate('/admin/vendors?tab=payouts')} className={navItemClass('/admin/vendors?tab=payouts')}>
                   <Wallet size={16} /> Vendor Payout Requests
