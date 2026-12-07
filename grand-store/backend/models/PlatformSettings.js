@@ -44,6 +44,7 @@ const platformSettingsSchema = new mongoose.Schema({
   birthdayCustomMessage: { type: String, default: 'To celebrate your special day, enjoy an exclusive luxury treat on us.' },
 
   // Vendor Fees Configuration (Admin Configurable)
+  vendorRegistrationFee: { type: Number, default: 2500 },
   vendorMonthlyMaintenanceFee: { type: Number, default: 500 },
   vendorMaintenanceGraceDays: { type: Number, default: 7 },
 

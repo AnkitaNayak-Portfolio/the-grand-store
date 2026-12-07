@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const {
   listEstates,
+  listPublishedEstatesForAdmin,
   getEstate,
   getMyProfile,
   upsertMyProfile,
@@ -9,7 +10,7 @@ const {
   toggleFollow,
 } = require('../controllers/estateController');
 
-const { protect } = require('../middleware/authMiddleware');
+const { protect, productStaff } = require('../middleware/authMiddleware');
 
 // Inline vendor role check (project has no separate vendorMiddleware file)
 const isVendor = (req, res, next) => {
@@ -54,6 +55,9 @@ router.post('/vendor/upload-images', protect, isVendor, upload.array('images', 4
 
 // ─── Customer (authenticated) — Follow/Unfollow ──────────────────────────────
 router.post('/:id/follow', protect, toggleFollow);
+
+// ─── Admin / Product Staff — live published estates ──────────────────────────
+router.get('/admin/published', protect, productStaff, listPublishedEstatesForAdmin);
 
 // ─── Public — list and single estate (wildcard last) ─────────────────────────
 router.get('/', listEstates);

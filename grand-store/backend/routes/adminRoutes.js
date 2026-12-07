@@ -21,7 +21,6 @@ router.delete('/vendors/:id', superAdmin, adminController.deleteVendor);
 router.put('/vendors/:id/status', superAdmin, adminController.updateVendorStatus);
 router.put('/vendors/:id/toggle-active', superAdmin, adminController.toggleVendorActive);
 router.put('/vendors/:id/basic-info', superAdmin, adminController.updateVendorBasicInfo);
-router.post('/vendors/:id/reset-password', superAdmin, adminController.resetVendorPassword);
 router.put('/vendors/:id/banking', superAdmin, adminController.updateVendorBanking);
 router.put('/vendors/:id/payment-status', superAdmin, adminController.updateVendorPaymentStatus);
 router.put('/vendors/:id/maintenance-fee', superAdmin, adminController.updateVendorMaintenanceFee);

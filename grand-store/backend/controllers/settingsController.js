@@ -58,6 +58,7 @@ const getPublicSettings = async (req, res) => {
       birthdayDiscountPercent: settings.birthdayDiscountPercent !== undefined ? settings.birthdayDiscountPercent : 15,
       birthdayPromoCode: settings.birthdayPromoCode || 'BDAY-LUXURY15',
       birthdayCustomMessage: settings.birthdayCustomMessage || 'To celebrate your special day, enjoy an exclusive luxury treat on us.',
+      vendorRegistrationFee: settings.vendorRegistrationFee !== undefined ? settings.vendorRegistrationFee : 2500,
       vendorMonthlyMaintenanceFee: settings.vendorMonthlyMaintenanceFee !== undefined ? settings.vendorMonthlyMaintenanceFee : 500,
       vendorMaintenanceGraceDays: settings.vendorMaintenanceGraceDays !== undefined ? settings.vendorMaintenanceGraceDays : 7,
       bidderKycMinAge: settings.bidderKycMinAge !== undefined ? settings.bidderKycMinAge : 18,
@@ -204,6 +205,7 @@ const updateSettings = async (req, res) => {
       birthdayDiscountPercent,
       birthdayPromoCode,
       birthdayCustomMessage,
+      vendorRegistrationFee,
       vendorMonthlyMaintenanceFee,
       vendorMaintenanceGraceDays,
       bidderKycMinAge,
@@ -275,6 +277,10 @@ const updateSettings = async (req, res) => {
     if (birthdayPromoCode !== undefined) settings.birthdayPromoCode = String(birthdayPromoCode).trim();
     if (birthdayCustomMessage !== undefined) settings.birthdayCustomMessage = String(birthdayCustomMessage).trim();
 
+    if (vendorRegistrationFee !== undefined) {
+      const regFee = Number(vendorRegistrationFee);
+      if (Number.isFinite(regFee) && regFee >= 0) settings.vendorRegistrationFee = regFee;
+    }
     if (vendorMonthlyMaintenanceFee !== undefined) settings.vendorMonthlyMaintenanceFee = Number(vendorMonthlyMaintenanceFee) || 0;
     if (vendorMaintenanceGraceDays !== undefined) settings.vendorMaintenanceGraceDays = Number(vendorMaintenanceGraceDays) || 0;
 

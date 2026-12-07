@@ -6,7 +6,7 @@ const PlatformSettings = require('../models/PlatformSettings');
 const { computeCaseSummary, DEFAULT_INTERNATIONAL_CASE_DISCOUNT_PCT } = require('../utils/casePricing');
 const mongoose = require('mongoose');
 
-const { getCache, setCache } = require('../utils/cache');
+const { getCache, setCache, clearCache } = require('../utils/cache');
 
 // ─── Helper: build slug from estate name ─────────────────────────────────────
 const slugify = (text) =>
@@ -28,6 +28,78 @@ exports.listEstates = async (req, res) => {
     
     setCache(cacheKey, estates, 300); // cache for 5 minutes
     res.json(estates);
+  } catch (err) {
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+};
+
+/**
+ * Lists all published vendor estate profiles enriched with vendor details and product counts for admin views.
+ * GET /api/estates/admin/published
+ */
+exports.listPublishedEstatesForAdmin = async (req, res) => {
+  try {
+    const estates = await EstateProfile.find({ isPublished: true })
+      .select('slug estateName region country tagline heroImageUrl logoUrl vendorId createdAt updatedAt')
+      .populate('vendorId', 'name email')
+      .sort({ createdAt: 1 })
+      .lean();
+
+    const vendorUserIds = estates
+      .map((estate) => estate.vendorId?._id)
+      .filter(Boolean);
+
+    const [vendors, productCountRows] = vendorUserIds.length > 0
+      ? await Promise.all([
+          Vendor.find({ userId: { $in: vendorUserIds } })
+            .select('userId businessInfo vendorType status exportProfile.approvalStatus')
+            .lean(),
+          Product.aggregate([
+            {
+              $match: {
+                vendorId: { $in: vendorUserIds },
+                isCatalogDuplicate: { $ne: true },
+              },
+            },
+            { $group: { _id: '$vendorId', count: { $sum: 1 } } },
+          ]),
+        ])
+      : [[], []];
+
+    const vendorByUserId = new Map(vendors.map((v) => [String(v.userId), v]));
+    const countByUserId = new Map(productCountRows.map((row) => [String(row._id), row.count]));
+
+    const enriched = estates.map((estate) => {
+      const vendorUserId = estate.vendorId?._id ? String(estate.vendorId._id) : null;
+      const vendor = vendorUserId ? vendorByUserId.get(vendorUserId) : null;
+      const exportStatus = vendor?.exportProfile?.approvalStatus || 'not_applied';
+      return {
+        _id: estate._id,
+        id: estate.slug,
+        slug: estate.slug,
+        estateName: estate.estateName,
+        name: estate.estateName,
+        legalName: vendor?.businessInfo?.legalName || vendor?.businessInfo?.tradingName || estate.estateName,
+        tradingName: vendor?.businessInfo?.tradingName || '',
+        region: estate.region || '',
+        country: estate.country || '',
+        tagline: estate.tagline || '',
+        heroImageUrl: estate.heroImageUrl || '',
+        logoUrl: estate.logoUrl || '',
+        vendorUserId,
+        vendorDocId: vendor?._id ? String(vendor._id) : null,
+        email: estate.vendorId?.email || '',
+        vendorType: vendor?.vendorType || 'local',
+        status: vendor?.status || 'approved',
+        exportStatus,
+        exportReady: exportStatus === 'approved',
+        productsCount: vendorUserId ? (countByUserId.get(vendorUserId) || 0) : 0,
+        createdAt: estate.createdAt,
+        updatedAt: estate.updatedAt,
+      };
+    });
+
+    res.json(enriched);
   } catch (err) {
     res.status(500).json({ message: 'Server error', error: err.message });
   }
@@ -148,6 +220,7 @@ exports.upsertMyProfile = async (req, res) => {
       { returnDocument: 'after', upsert: true, runValidators: true }
     );
 
+    clearCache('estates_published');
     res.json({ message: 'Estate profile saved', estate: profile });
   } catch (err) {
     res.status(500).json({ message: 'Server error', error: err.message });
@@ -163,6 +236,7 @@ exports.togglePublish = async (req, res) => {
 
     estate.isPublished = !estate.isPublished;
     await estate.save();
+    clearCache('estates_published');
 
     res.json({ message: estate.isPublished ? 'Estate published!' : 'Estate unpublished', isPublished: estate.isPublished });
   } catch (err) {

@@ -2,6 +2,9 @@ const Vendor = require('../models/Vendor');
 const User = require('../models/User');
 const PlatformSettings = require('../models/PlatformSettings');
 const { createInAppNotification } = require('./notificationController');
+const { sendVendorEmail, getAdminEmail } = require('../utils/emailService');
+const { cleanStandardEmailTemplate } = require('../utils/emailTemplates');
+const { getVendorPlatformConfig, resolveExpectedRegistrationFee, escapeHtml } = require('../utils/vendorPlatformConfig');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 
@@ -9,6 +12,83 @@ const generateToken = (id) => {
   return jwt.sign({ id }, process.env.JWT_SECRET, {
     expiresIn: '30d',
   });
+};
+
+const getBusinessDisplayName = (vendor, user) =>
+  vendor?.businessInfo?.tradingName ||
+  vendor?.businessInfo?.legalName ||
+  user?.name ||
+  'Vendor Partner';
+
+const getFrontendBaseUrl = () => process.env.FRONTEND_URL || 'http://localhost:5173';
+
+/** Sends a vendor-channel email safely without throwing on SMTP errors. */
+const safeSendVendorEmail = async ({ to, subject, heading, bodyHtml }) => {
+  if (!to) return;
+  try {
+    await sendVendorEmail({
+      to,
+      subject,
+      html: cleanStandardEmailTemplate(
+        subject,
+        `<h2 style="margin-top:0;color:#111;">${escapeHtml(heading)}</h2>${bodyHtml}`
+      ),
+    });
+  } catch (err) {
+    console.error(`Failed to send vendor notification email (${subject}):`, err.message);
+  }
+};
+
+/** Notifies both the applicant vendor and admins when a vendor application is submitted. */
+const notifyVendorApplicationSubmitted = async ({ user, vendor }) => {
+  const businessName = getBusinessDisplayName(vendor, user);
+  const applicantName = user?.name || businessName;
+  const vendorTypeLabel = vendor?.vendorType === 'international' ? 'International Exporter' : 'Local South Africa';
+  const adminPortalUrl = `${getFrontendBaseUrl()}/admin/vendors/${vendor._id}`;
+
+  await Promise.all([
+    createInAppNotification({
+      recipient: null,
+      recipientType: 'admin',
+      title: 'New Vendor Application Submitted',
+      message: `${businessName} (${user?.email || 'No email'}) submitted a ${vendorTypeLabel} vendor application.`,
+      type: 'system',
+      link: `/admin/vendors/${vendor._id}`,
+      metadata: { vendorId: vendor._id, vendorType: vendor?.vendorType || 'local' },
+    }),
+    createInAppNotification({
+      recipient: user?._id,
+      recipientType: 'vendor',
+      title: 'Application Submitted for Review',
+      message: `Your vendor application for ${businessName} has been received and is now under review.`,
+      type: 'system',
+      link: '/vendor/onboarding',
+      metadata: { vendorId: vendor._id },
+    }),
+    safeSendVendorEmail({
+      to: getAdminEmail(),
+      subject: `New Vendor Application: ${businessName} (${vendorTypeLabel})`,
+      heading: 'New Vendor Application Received',
+      bodyHtml: `
+        <p>A new vendor partner has completed and submitted their onboarding application.</p>
+        <p><strong>Trading / Business Name:</strong> ${escapeHtml(businessName)}<br/>
+        <strong>Primary Contact:</strong> ${escapeHtml(applicantName)} (${escapeHtml(user?.email || '-')})<br/>
+        <strong>Application Path:</strong> ${escapeHtml(vendorTypeLabel)}<br/>
+        <strong>Categories:</strong> ${escapeHtml((vendor?.productCategories || []).join(', ') || 'None specified')}</p>
+        <p><a href="${escapeHtml(adminPortalUrl)}" style="display:inline-block;padding:10px 18px;background:#111;color:#fff;text-decoration:none;border-radius:4px;">Review Vendor Application</a></p>
+      `,
+    }),
+    safeSendVendorEmail({
+      to: user?.email,
+      subject: 'Vendor Application Received — The Grand Store',
+      heading: 'Application Submitted Successfully',
+      bodyHtml: `
+        <p>Dear ${escapeHtml(applicantName)},</p>
+        <p>Thank you for applying to become a partner on The Grand Store for <strong>${escapeHtml(businessName)}</strong>.</p>
+        <p>Our compliance team will review your submitted documentation and notify you by email once your application is approved, together with your onboarding activation instructions.</p>
+      `,
+    }),
+  ]);
 };
 
 exports.registerFullVendor = async (req, res) => {
@@ -167,6 +247,8 @@ exports.registerFullVendor = async (req, res) => {
       vendor = await Vendor.create(vendorData);
     }
 
+    await notifyVendorApplicationSubmitted({ user, vendor });
+
     res.status(201).json({
       _id: user._id,
       name: user.name,
@@ -186,7 +268,13 @@ exports.getOnboardingProgress = async (req, res) => {
       // Create initial draft if not exists
       vendor = await Vendor.create({ userId: req.user._id, status: 'draft' });
     }
-    res.json(vendor);
+    const platformConfig = await getVendorPlatformConfig();
+    const vendorObj = typeof vendor.toObject === 'function' ? vendor.toObject() : vendor;
+    res.json({
+      ...vendorObj,
+      configuredRegistrationFee: platformConfig.vendorRegistrationFee,
+      bankDetails: platformConfig.bankDetails,
+    });
   } catch (error) {
     res.status(500).json({ message: 'Server error', error: error.message });
   }
@@ -274,7 +362,13 @@ exports.submitApplication = async (req, res) => {
     await vendor.save();
 
     // Update the user's role to indicate they are pending
-    await User.findByIdAndUpdate(req.user._id, { role: 'vendor_pending' });
+    const user = await User.findByIdAndUpdate(
+      req.user._id,
+      { role: 'vendor_pending' },
+      { new: true }
+    );
+
+    await notifyVendorApplicationSubmitted({ user: user || req.user, vendor });
 
     res.json({ message: 'Application submitted successfully', vendor });
   } catch (error) {
@@ -328,6 +422,36 @@ exports.applyCoupon = async (req, res) => {
     coupon.usedCount += 1;
     await coupon.save();
 
+    const businessName = getBusinessDisplayName(vendor, user);
+    await Promise.all([
+      createInAppNotification({
+        recipient: user._id,
+        recipientType: 'vendor',
+        title: 'Vendor Account Activated',
+        message: `Coupon ${coupon.code} applied! Your vendor storefront for ${businessName} is now active.`,
+        type: 'maintenance_fee',
+        link: '/vendor/dashboard',
+      }),
+      createInAppNotification({
+        recipient: null,
+        recipientType: 'admin',
+        title: 'Vendor Activated via Coupon',
+        message: `${businessName} redeemed registration coupon ${coupon.code} and is now active.`,
+        type: 'maintenance_fee',
+        link: `/admin/vendors/${vendor._id}`,
+      }),
+      safeSendVendorEmail({
+        to: user.email,
+        subject: 'Your Vendor Storefront Is Now Active — The Grand Store',
+        heading: 'Welcome to The Grand Store Vendor Portal',
+        bodyHtml: `
+          <p>Dear ${escapeHtml(user.name || businessName)},</p>
+          <p>Your registration coupon (<strong>${escapeHtml(coupon.code)}</strong>) has been applied and your storefront for <strong>${escapeHtml(businessName)}</strong> is now live.</p>
+          <p><a href="${escapeHtml(getFrontendBaseUrl())}/vendor/dashboard" style="display:inline-block;padding:10px 18px;background:#111;color:#fff;text-decoration:none;border-radius:4px;">Open Vendor Dashboard</a></p>
+        `,
+      }),
+    ]);
+
     res.json({ message: 'Coupon applied successfully. Trial is now active.', freeTrialExpiry: expiryDate });
   } catch (error) {
     res.status(500).json({ message: 'Server error', error: error.message });
@@ -350,18 +474,13 @@ exports.processVendorPayment = async (vendorId) => {
     vendor.paymentStatus = 'paid';
     vendor.paidAt = new Date();
 
-    // Initialize Monthly Maintenance Fee
-    let monthlyFee = 500;
-    try {
-      const settings = await PlatformSettings.findOne();
-      if (settings && settings.vendorMonthlyMaintenanceFee) {
-        monthlyFee = settings.vendorMonthlyMaintenanceFee;
-      }
-    } catch (e) {
-      console.error('Failed to read settings for maintenance fee:', e);
+    // Initialize Monthly Maintenance & Registration Fees from PlatformSettings
+    const platformConfig = await getVendorPlatformConfig();
+    const monthlyFee = platformConfig.vendorMonthlyMaintenanceFee;
+    const regFee = resolveExpectedRegistrationFee(vendor, platformConfig);
+    if (!vendor.registrationFee || vendor.registrationFee <= 0) {
+      vendor.registrationFee = regFee;
     }
-
-    const regFee = Number(vendor.registrationFee || 0);
     const regRef = `REG-${vendor._id}`;
     const gsRef = `GS-${new Date().getFullYear().toString().slice(-2)}-VND-REG-${vendor._id}-${Date.now().toString().slice(-6)}`;
 
@@ -431,6 +550,30 @@ exports.processVendorPayment = async (vendorId) => {
       link: `/admin/vendors/${vendor._id}`
     });
 
+    const businessName = getBusinessDisplayName(vendor, user);
+    await Promise.all([
+      safeSendVendorEmail({
+        to: user?.email,
+        subject: 'Vendor Activation Confirmed — The Grand Store',
+        heading: 'Your Vendor Account Is Now Active',
+        bodyHtml: `
+          <p>Dear ${escapeHtml(user?.name || businessName)},</p>
+          <p>Your registration payment of <strong>R ${escapeHtml(regFee.toFixed(2))}</strong> for <strong>${escapeHtml(businessName)}</strong> has been confirmed.</p>
+          <p>Your vendor portal and storefront privileges are now unlocked. Your first recurring monthly maintenance fee of R ${escapeHtml(Number(monthlyFee).toFixed(2))} will be due in 30 days.</p>
+          <p><a href="${escapeHtml(getFrontendBaseUrl())}/vendor/dashboard" style="display:inline-block;padding:10px 18px;background:#111;color:#fff;text-decoration:none;border-radius:4px;">Open Vendor Dashboard</a></p>
+        `,
+      }),
+      safeSendVendorEmail({
+        to: getAdminEmail(),
+        subject: `Vendor Registration Paid: ${businessName} (R ${regFee})`,
+        heading: 'Vendor Registration Fee Received',
+        bodyHtml: `
+          <p><strong>${escapeHtml(businessName)}</strong> completed PayFast registration payment of <strong>R ${escapeHtml(regFee.toFixed(2))}</strong> and has been activated as a live vendor.</p>
+          <p><a href="${escapeHtml(getFrontendBaseUrl())}/admin/vendors/${vendor._id}">View Vendor Profile</a></p>
+        `,
+      }),
+    ]);
+
   } catch (error) {
     console.error('Error processing vendor payment:', error);
   }
@@ -488,6 +631,45 @@ exports.submitProof = async (req, res) => {
     vendor.proofOfPaymentUrl = proofUrl;
     vendor.paymentStatus = 'awaiting_verification';
     await vendor.save();
+
+    const [user, platformConfig] = await Promise.all([
+      User.findById(req.user._id),
+      getVendorPlatformConfig(),
+    ]);
+    const businessName = getBusinessDisplayName(vendor, user);
+    const expectedFee = resolveExpectedRegistrationFee(vendor, platformConfig);
+    const adminPortalUrl = `${getFrontendBaseUrl()}/admin/vendors/${vendor._id}`;
+
+    await Promise.all([
+      createInAppNotification({
+        recipient: null,
+        recipientType: 'admin',
+        title: 'Vendor Registration EFT Proof Uploaded',
+        message: `${businessName} uploaded EFT proof of payment for registration fee (R ${expectedFee}). Review and verify in Admin Portal.`,
+        type: 'maintenance_fee',
+        link: `/admin/vendors/${vendor._id}`,
+        metadata: { vendorId: vendor._id, proofUrl, expectedFee },
+      }),
+      createInAppNotification({
+        recipient: req.user._id,
+        recipientType: 'vendor',
+        title: 'Proof of Payment Submitted',
+        message: 'Your EFT proof of payment has been received and is awaiting admin verification.',
+        type: 'maintenance_fee',
+        link: '/vendor/payment',
+      }),
+      safeSendVendorEmail({
+        to: getAdminEmail(),
+        subject: `Vendor EFT Proof Uploaded: ${businessName}`,
+        heading: 'Registration EFT Proof Ready for Verification',
+        bodyHtml: `
+          <p><strong>${escapeHtml(businessName)}</strong> (${escapeHtml(user?.email || req.user?.email || '-')}) has uploaded a proof of payment for their vendor registration fee (expected <strong>R ${escapeHtml(expectedFee.toFixed(2))}</strong>).</p>
+          <p><a href="${escapeHtml(proofUrl)}" target="_blank" rel="noopener noreferrer">Open Uploaded Proof Document</a></p>
+          <p><a href="${escapeHtml(adminPortalUrl)}" style="display:inline-block;padding:10px 18px;background:#111;color:#fff;text-decoration:none;border-radius:4px;">Verify Payment in Admin Portal</a></p>
+        `,
+      }),
+    ]);
+
     res.json({ message: 'Proof submitted successfully', vendor });
   } catch (error) {
     res.status(500).json({ message: 'Server error', error: error.message });
@@ -501,17 +683,9 @@ exports.getMaintenanceFeeStatus = async (req, res) => {
       return res.status(404).json({ message: 'Vendor application not found' });
     }
 
-    let defaultMonthlyFee = 500;
-    let graceDays = 7;
-    try {
-      const settings = await PlatformSettings.findOne();
-      if (settings) {
-        if (settings.vendorMonthlyMaintenanceFee !== undefined) defaultMonthlyFee = settings.vendorMonthlyMaintenanceFee;
-        if (settings.vendorMaintenanceGraceDays !== undefined) graceDays = settings.vendorMaintenanceGraceDays;
-      }
-    } catch (e) {
-      console.error("Error reading platform settings for maintenance fee", e);
-    }
+    const platformConfig = await getVendorPlatformConfig();
+    const defaultMonthlyFee = platformConfig.vendorMonthlyMaintenanceFee;
+    const graceDays = platformConfig.vendorMaintenanceGraceDays;
 
     // If maintenanceFee subdocument is not yet initialized, initialize with defaults
     if (!vendor.maintenanceFee || !vendor.maintenanceFee.nextDueAt) {
@@ -551,30 +725,7 @@ exports.getMaintenanceFeeStatus = async (req, res) => {
       await vendor.save();
     }
 
-    let bankDetails = {
-      bankName: 'First National Bank (FNB)',
-      accountName: 'The Grand Store (Pty) Ltd',
-      accountNumber: '62800000000',
-      branchCode: '250655',
-      accountType: 'Business Cheque Account',
-      swiftCode: 'FIRNZAJJ'
-    };
-    try {
-      const PlatformSettings = require('../models/PlatformSettings');
-      const settings = await PlatformSettings.findOne();
-      if (settings?.bankDetails?.accountNumber) {
-        bankDetails = {
-          bankName: settings.bankDetails.bankName || 'Standard Bank',
-          accountName: settings.bankDetails.accountName || 'The Grand Store PTY LTD',
-          accountNumber: settings.bankDetails.accountNumber || '0123456789',
-          branchCode: settings.bankDetails.branchCode || '051001',
-          accountType: settings.bankDetails.accountType || 'Business Cheque',
-          swiftCode: settings.bankDetails.swiftCode || 'SBZAJJ'
-        };
-      }
-    } catch (bErr) {
-      console.error('Error fetching platform bank details for vendor fee:', bErr);
-    }
+    const bankDetails = platformConfig.bankDetails;
 
     res.json({
       vendorId: vendor._id,

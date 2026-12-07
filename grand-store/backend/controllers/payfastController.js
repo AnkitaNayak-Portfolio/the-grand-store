@@ -297,17 +297,15 @@ exports.generateVendorPayment = async (req, res) => {
     const { isMobile } = req.body;
     const Vendor = require('../models/Vendor');
     const PlatformSettings = require('../models/PlatformSettings');
+    const { resolveExpectedRegistrationFee } = require('../utils/vendorPlatformConfig');
     const vendor = await Vendor.findOne({ userId: req.user._id }).populate('userId');
 
     if (!vendor) {
       return res.status(404).json({ message: 'Vendor application not found' });
     }
 
-    let fee = Number(vendor.registrationFee || 0);
-    if (!fee || fee <= 0) {
-      const settings = await PlatformSettings.findOne();
-      fee = settings?.vendorRegistrationFee || 500;
-    }
+    const settings = await PlatformSettings.findOne();
+    const fee = resolveExpectedRegistrationFee(vendor, settings);
 
     const config = getPayfastConfig();
     const frontendUrl = getFrontendUrl(req);
@@ -576,12 +574,10 @@ exports.itnWebhook = async (req, res) => {
             console.log(`PayFast ITN: Vendor ${vendorId} registration already paid (idempotent duplicate)`);
             return res.status(200).send('OK');
           }
-          let expectedFee = Number(vendor.registrationFee || 0);
-          if (!expectedFee || expectedFee <= 0) {
-            const PlatformSettings = require('../models/PlatformSettings');
-            const settings = await PlatformSettings.findOne();
-            expectedFee = settings?.vendorRegistrationFee || 500;
-          }
+          const PlatformSettings = require('../models/PlatformSettings');
+          const { resolveExpectedRegistrationFee } = require('../utils/vendorPlatformConfig');
+          const settings = await PlatformSettings.findOne();
+          const expectedFee = resolveExpectedRegistrationFee(vendor, settings);
           if (Math.abs(receivedAmount - expectedFee) > 0.05) {
             console.error(`PayFast ITN: Vendor ${vendorId} registration fee mismatch. Expected R${expectedFee.toFixed(2)}, received R${receivedAmount.toFixed(2)}`);
             return res.status(400).send('Amount mismatch');

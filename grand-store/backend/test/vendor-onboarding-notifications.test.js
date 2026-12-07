@@ -1,0 +1,472 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const mongoose = require('mongoose');
+
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-vendor-onboarding-secret';
+
+const emailServicePath = require.resolve('../utils/emailService');
+const sentEmails = [];
+let emailShouldThrow = false;
+
+require.cache[emailServicePath] = {
+  id: emailServicePath,
+  filename: emailServicePath,
+  loaded: true,
+  exports: {
+    getAdminEmail: () => 'admin-alerts@grandstoreglobal.com',
+    sendEmail: async (opts) => {
+      if (emailShouldThrow) throw new Error('Simulated SMTP outage');
+      sentEmails.push({ ...opts, via: 'sendEmail' });
+      return { messageId: 'mock-id' };
+    },
+    sendVendorEmail: async (opts) => {
+      if (emailShouldThrow) throw new Error('Simulated SMTP outage');
+      sentEmails.push({ ...opts, via: 'sendVendorEmail' });
+      return { messageId: 'mock-id' };
+    },
+  },
+};
+
+const User = require('../models/User');
+const Vendor = require('../models/Vendor');
+const Notification = require('../models/Notification');
+const PlatformSettings = require('../models/PlatformSettings');
+const Transaction = require('../models/Transaction');
+
+const {
+  resolveVendorPlatformConfig,
+  resolveExpectedRegistrationFee,
+} = require('../utils/vendorPlatformConfig');
+const { createInAppNotification } = require('../controllers/notificationController');
+const vendorController = require('../controllers/vendorController');
+const adminController = require('../controllers/adminController');
+
+const createMockRes = () => ({
+  statusCode: 200,
+  body: null,
+  status(code) {
+    this.statusCode = code;
+    return this;
+  },
+  json(payload) {
+    this.body = payload;
+    return this;
+  },
+});
+
+const resetSentEmails = () => {
+  sentEmails.length = 0;
+  emailShouldThrow = false;
+};
+
+test('resolveVendorPlatformConfig & resolveExpectedRegistrationFee handle defaults, custom settings, and bankDetailsList', () => {
+  const defaultCfg = resolveVendorPlatformConfig(null);
+  assert.equal(defaultCfg.vendorRegistrationFee, 2500);
+  assert.equal(defaultCfg.vendorMonthlyMaintenanceFee, 500);
+  assert.equal(defaultCfg.vendorMaintenanceGraceDays, 7);
+  assert.equal(defaultCfg.bankDetails.bankName, 'Standard Bank');
+
+  const customSettings = {
+    vendorRegistrationFee: 3200,
+    vendorMonthlyMaintenanceFee: 650,
+    vendorMaintenanceGraceDays: 10,
+    bankDetailsList: [
+      { key: 'Bank Name', value: 'Nedbank Corporate' },
+      { key: 'Account Holder', value: 'Nivarp International (Pty) Ltd' },
+      { key: 'Account Number', value: '1987654321' },
+      { key: 'Branch Code', value: '198765' },
+    ],
+  };
+
+  const customCfg = resolveVendorPlatformConfig(customSettings);
+  assert.equal(customCfg.vendorRegistrationFee, 3200);
+  assert.equal(customCfg.vendorMonthlyMaintenanceFee, 650);
+  assert.equal(customCfg.vendorMaintenanceGraceDays, 10);
+  assert.equal(customCfg.bankDetails.bankName, 'Nedbank Corporate');
+  assert.equal(customCfg.bankDetails.accountName, 'Nivarp International (Pty) Ltd');
+  assert.equal(customCfg.bankDetails.accountNumber, '1987654321');
+  assert.equal(customCfg.bankDetails.branchCode, '198765');
+
+  assert.equal(resolveExpectedRegistrationFee({ registrationFee: 0 }, customSettings), 3200);
+  assert.equal(resolveExpectedRegistrationFee({ registrationFee: 1800 }, customSettings), 1800);
+});
+
+test('createInAppNotification fans out admin notifications when recipient is null', async () => {
+  const origUserFind = User.find;
+  const origInsertMany = Notification.insertMany;
+  const origCreate = Notification.create;
+
+  let insertedDocs = null;
+  User.find = () => ({
+    select() { return this; },
+    lean: async () => [{ _id: 'adm_1' }, { _id: 'adm_2' }],
+  });
+  Notification.insertMany = async (docs) => {
+    insertedDocs = docs;
+    return docs;
+  };
+  Notification.create = async () => {
+    throw new Error('Should not call Notification.create during admin fan-out');
+  };
+
+  try {
+    const res = await createInAppNotification({
+      recipient: null,
+      recipientType: 'admin',
+      title: 'New Vendor Application',
+      message: 'Test Wine Farm applied',
+      type: 'system',
+      link: '/admin/vendors/v123',
+    });
+
+    assert.equal(res.length, 2);
+    assert.deepEqual(insertedDocs.map((d) => d.recipient), ['adm_1', 'adm_2']);
+    assert.equal(insertedDocs[0].recipientType, 'admin');
+    assert.equal(insertedDocs[0].link, '/admin/vendors/v123');
+
+    const nonAdminNull = await createInAppNotification({
+      recipient: null,
+      recipientType: 'customer',
+      title: 'Missing recipient',
+      message: 'Ignored',
+    });
+    assert.equal(nonAdminNull, null);
+  } finally {
+    User.find = origUserFind;
+    Notification.insertMany = origInsertMany;
+    Notification.create = origCreate;
+  }
+});
+
+test('registerFullVendor notifies both admin and vendor by email and in-app notification even if SMTP fails', async () => {
+  resetSentEmails();
+  const origUserFind = User.find;
+  const origUserFindOne = User.findOne;
+  const origUserCreate = User.create;
+  const origVendorFindOne = Vendor.findOne;
+  const origVendorCreate = Vendor.create;
+  const origNotifInsertMany = Notification.insertMany;
+  const origNotifCreate = Notification.create;
+
+  const createdVendorId = new mongoose.Types.ObjectId();
+  const createdUserId = new mongoose.Types.ObjectId();
+  const notificationsCreated = [];
+
+  User.findOne = async () => null;
+  User.create = async (payload) => ({
+    _id: createdUserId,
+    name: payload.name,
+    email: payload.email,
+    role: payload.role,
+  });
+  User.find = () => ({
+    select() { return this; },
+    lean: async () => [{ _id: 'adm_1' }],
+  });
+  Vendor.findOne = async () => null;
+  Vendor.create = async (payload) => ({
+    _id: createdVendorId,
+    ...payload,
+  });
+  Notification.insertMany = async (docs) => {
+    notificationsCreated.push(...docs);
+    return docs;
+  };
+  Notification.create = async (doc) => {
+    notificationsCreated.push(doc);
+    return doc;
+  };
+
+  try {
+    const req = {
+      headers: {},
+      body: {
+        vendorType: 'local',
+        accountInfo: { name: 'Claire Beaumont', email: 'claire@beaumontwine.co.za', password: 'StrongPassword1!' },
+        businessInfo: { tradingName: 'Beaumont Cellars', legalName: 'Beaumont Cellars (Pty) Ltd' },
+        productCategories: ['Wine'],
+        agreements: { termsAccepted: true, informationAccurate: true },
+      },
+    };
+    const res = createMockRes();
+    await vendorController.registerFullVendor(req, res);
+
+    assert.equal(res.statusCode, 201);
+    assert.equal(res.body.email, 'claire@beaumontwine.co.za');
+    assert.equal(res.body.role, 'vendor_pending');
+
+    assert.equal(notificationsCreated.length, 2);
+    const adminNotif = notificationsCreated.find((n) => n.recipientType === 'admin');
+    const vendorNotif = notificationsCreated.find((n) => n.recipientType === 'vendor');
+    assert.ok(adminNotif, 'Expected admin notification');
+    assert.ok(vendorNotif, 'Expected vendor notification');
+    assert.equal(adminNotif.link, `/admin/vendors/${createdVendorId}`);
+
+    assert.equal(sentEmails.length, 2);
+    assert.ok(sentEmails.some((e) => e.to === 'admin-alerts@grandstoreglobal.com' && e.subject.includes('Beaumont Cellars')));
+    assert.ok(sentEmails.some((e) => e.to === 'claire@beaumontwine.co.za' && e.subject.includes('Application Received')));
+
+    // Verify SMTP outage does not break submission
+    resetSentEmails();
+    emailShouldThrow = true;
+    const resOutage = createMockRes();
+    await vendorController.registerFullVendor(req, resOutage);
+    assert.equal(resOutage.statusCode, 201);
+  } finally {
+    User.find = origUserFind;
+    User.findOne = origUserFindOne;
+    User.create = origUserCreate;
+    Vendor.findOne = origVendorFindOne;
+    Vendor.create = origVendorCreate;
+    Notification.insertMany = origNotifInsertMany;
+    Notification.create = origNotifCreate;
+  }
+});
+
+test('getOnboardingProgress returns configuredRegistrationFee and resolved bankDetails & submitProof alerts admin', async () => {
+  resetSentEmails();
+  const origVendorFindOne = Vendor.findOne;
+  const origSettingsFindOne = PlatformSettings.findOne;
+  const origUserFindById = User.findById;
+  const origUserFind = User.find;
+  const origNotifInsertMany = Notification.insertMany;
+  const origNotifCreate = Notification.create;
+
+  const vendorId = new mongoose.Types.ObjectId();
+  const userId = new mongoose.Types.ObjectId();
+  const vendorDoc = {
+    _id: vendorId,
+    userId,
+    status: 'approved',
+    paymentStatus: 'unpaid',
+    registrationFee: 0,
+    businessInfo: { tradingName: 'Kanonkop Partner' },
+    toObject() {
+      return {
+        _id: this._id,
+        userId: this.userId,
+        status: this.status,
+        paymentStatus: this.paymentStatus,
+        registrationFee: this.registrationFee,
+        businessInfo: this.businessInfo,
+      };
+    },
+    async save() { return this; },
+  };
+
+  Vendor.findOne = async () => vendorDoc;
+  PlatformSettings.findOne = () => ({
+    lean: async () => ({
+      vendorRegistrationFee: 2500,
+      bankDetails: {
+        bankName: 'FNB Business',
+        accountName: 'Nivarp International',
+        accountNumber: '62000112233',
+        branchCode: '250655',
+      },
+    }),
+  });
+  User.findById = async () => ({ _id: userId, name: 'Johann', email: 'johann@kanonkop.test' });
+  User.find = () => ({
+    select() { return this; },
+    lean: async () => [{ _id: 'adm_1' }],
+  });
+
+  const capturedNotifs = [];
+  Notification.insertMany = async (docs) => { capturedNotifs.push(...docs); return docs; };
+  Notification.create = async (doc) => { capturedNotifs.push(doc); return doc; };
+
+  try {
+    const progressRes = createMockRes();
+    await vendorController.getOnboardingProgress({ user: { _id: userId } }, progressRes);
+    assert.equal(progressRes.statusCode, 200);
+    assert.equal(progressRes.body.configuredRegistrationFee, 2500);
+    assert.equal(progressRes.body.bankDetails.accountName, 'Nivarp International');
+    assert.equal(progressRes.body.bankDetails.accountNumber, '62000112233');
+
+    const proofRes = createMockRes();
+    await vendorController.submitProof(
+      { user: { _id: userId }, body: { proofUrl: 'https://cdn.example.com/proof.pdf' } },
+      proofRes
+    );
+    assert.equal(proofRes.statusCode, 200);
+    assert.equal(vendorDoc.paymentStatus, 'awaiting_verification');
+    assert.ok(capturedNotifs.some((n) => n.recipientType === 'admin' && n.title.includes('EFT Proof Uploaded')));
+    assert.ok(sentEmails.some((e) => e.to === 'admin-alerts@grandstoreglobal.com' && e.html.includes('https://cdn.example.com/proof.pdf')));
+  } finally {
+    Vendor.findOne = origVendorFindOne;
+    PlatformSettings.findOne = origSettingsFindOne;
+    User.findById = origUserFindById;
+    User.find = origUserFind;
+    Notification.insertMany = origNotifInsertMany;
+    Notification.create = origNotifCreate;
+  }
+});
+
+test('admin updateVendorStatus defaults R2500 fee on approval & updateVendorPaymentStatus sends activation alerts', async () => {
+  resetSentEmails();
+  const origVendorFindById = Vendor.findById;
+  const origSettingsFindOne = PlatformSettings.findOne;
+  const origUserFindById = User.findById;
+  const origUserFind = User.find;
+  const origNotifInsertMany = Notification.insertMany;
+  const origNotifCreate = Notification.create;
+  const origTxnCreate = Transaction.create;
+
+  const vendorId = new mongoose.Types.ObjectId();
+  const userId = new mongoose.Types.ObjectId();
+  const userDoc = {
+    _id: userId,
+    name: 'Estate Owner',
+    email: 'owner@estate.co.za',
+    role: 'vendor_pending',
+    async save() { return this; },
+  };
+  const vendorDoc = {
+    _id: vendorId,
+    userId,
+    status: 'pending_approval',
+    paymentStatus: 'unpaid',
+    registrationFee: 0,
+    businessInfo: { tradingName: 'Stellenbosch Reserve' },
+    maintenanceFee: {},
+    async save() { return this; },
+  };
+
+  Vendor.findById = async () => vendorDoc;
+  PlatformSettings.findOne = () => ({
+    lean: async () => ({ vendorRegistrationFee: 2500, vendorMonthlyMaintenanceFee: 500 }),
+  });
+  User.findById = async () => userDoc;
+  User.find = () => ({
+    select() { return this; },
+    lean: async () => [{ _id: 'adm_1' }],
+  });
+  Transaction.create = async () => ({});
+
+  const capturedNotifs = [];
+  Notification.insertMany = async (docs) => { capturedNotifs.push(...docs); return docs; };
+  Notification.create = async (doc) => { capturedNotifs.push(doc); return doc; };
+
+  try {
+    const approveRes = createMockRes();
+    await adminController.updateVendorStatus(
+      { params: { id: String(vendorId) }, body: { status: 'approved' } },
+      approveRes
+    );
+    assert.equal(approveRes.statusCode, 200);
+    assert.equal(vendorDoc.registrationFee, 2500);
+    assert.equal(userDoc.role, 'vendor_approved_unpaid');
+    assert.ok(sentEmails.some((e) => e.to === 'owner@estate.co.za' && e.subject === 'Your Vendor Account is Approved'));
+    assert.ok(capturedNotifs.some((n) => n.recipientType === 'vendor' && n.link === '/vendor/payment'));
+
+    resetSentEmails();
+    capturedNotifs.length = 0;
+
+    const payRes = createMockRes();
+    await adminController.updateVendorPaymentStatus(
+      { params: { id: String(vendorId) }, body: { paymentStatus: 'paid' } },
+      payRes
+    );
+    assert.equal(payRes.statusCode, 200);
+    assert.equal(userDoc.role, 'vendor_active');
+    assert.ok(sentEmails.some((e) => e.to === 'owner@estate.co.za' && e.subject.includes('Now Active')));
+    assert.ok(capturedNotifs.some((n) => n.recipientType === 'vendor' && n.title === 'Vendor Account Activated'));
+    assert.ok(capturedNotifs.some((n) => n.recipientType === 'admin' && n.title === 'Vendor EFT Payment Verified'));
+  } finally {
+    Vendor.findById = origVendorFindById;
+    PlatformSettings.findOne = origSettingsFindOne;
+    User.findById = origUserFindById;
+    User.find = origUserFind;
+    Notification.insertMany = origNotifInsertMany;
+    Notification.create = origNotifCreate;
+    Transaction.create = origTxnCreate;
+  }
+});
+
+test('applyCoupon & submitApplication send activation and submission notifications', async () => {
+  resetSentEmails();
+  const VendorCoupon = require('../models/VendorCoupon');
+  const origUserFindById = User.findById;
+  const origUserFindByIdAndUpdate = User.findByIdAndUpdate;
+  const origUserFind = User.find;
+  const origVendorFindOne = Vendor.findOne;
+  const origCouponFindOne = VendorCoupon.findOne;
+  const origNotifInsertMany = Notification.insertMany;
+  const origNotifCreate = Notification.create;
+
+  const vendorId = new mongoose.Types.ObjectId();
+  const userId = new mongoose.Types.ObjectId();
+  const userDoc = {
+    _id: userId,
+    name: 'Franschhoek Vintner',
+    email: 'vintner@franschhoek.test',
+    role: 'vendor_approved_unpaid',
+    async save() { return this; },
+  };
+  const vendorDoc = {
+    _id: vendorId,
+    userId,
+    status: 'draft',
+    vendorType: 'local',
+    businessInfo: { tradingName: 'Valley & Vines' },
+    productCategories: ['Wine'],
+    async save() { return this; },
+  };
+  const couponDoc = {
+    code: 'FREEWINE3',
+    freeMonths: 3,
+    usedCount: 0,
+    usageLimit: 10,
+    isActive: true,
+    async save() { return this; },
+  };
+
+  User.findById = async () => userDoc;
+  User.findByIdAndUpdate = async () => ({ ...userDoc, role: 'vendor_pending' });
+  User.find = () => ({ select() { return this; }, lean: async () => [{ _id: 'adm_1' }] });
+  Vendor.findOne = async () => vendorDoc;
+  VendorCoupon.findOne = async () => couponDoc;
+
+  const capturedNotifs = [];
+  Notification.insertMany = async (docs) => { capturedNotifs.push(...docs); return docs; };
+  Notification.create = async (doc) => { capturedNotifs.push(doc); return doc; };
+
+  try {
+    const submitRes = createMockRes();
+    await vendorController.submitApplication({ user: { _id: userId } }, submitRes);
+    assert.equal(submitRes.statusCode, 200);
+    assert.equal(vendorDoc.status, 'pending_approval');
+    assert.ok(capturedNotifs.some((n) => n.recipientType === 'admin' && n.link === `/admin/vendors/${vendorId}`));
+    assert.ok(sentEmails.some((e) => e.html.includes('Valley &amp; Vines')));
+
+    resetSentEmails();
+    capturedNotifs.length = 0;
+
+    const couponRes = createMockRes();
+    await vendorController.applyCoupon({ user: { _id: userId }, body: { code: 'FREEWINE3' } }, couponRes);
+    assert.equal(couponRes.statusCode, 200);
+    assert.equal(userDoc.role, 'vendor_active');
+    assert.equal(vendorDoc.paymentStatus, 'paid');
+    assert.ok(sentEmails.some((e) => e.to === 'vintner@franschhoek.test' && e.subject.includes('Now Active')));
+    assert.ok(capturedNotifs.some((n) => n.recipientType === 'vendor' && n.title === 'Vendor Account Activated'));
+    assert.ok(capturedNotifs.some((n) => n.recipientType === 'admin' && n.title === 'Vendor Activated via Coupon'));
+  } finally {
+    User.findById = origUserFindById;
+    User.findByIdAndUpdate = origUserFindByIdAndUpdate;
+    User.find = origUserFind;
+    Vendor.findOne = origVendorFindOne;
+    VendorCoupon.findOne = origCouponFindOne;
+    Notification.insertMany = origNotifInsertMany;
+    Notification.create = origNotifCreate;
+  }
+});
+
+test('admin cannot reset or overwrite vendor passwords via controller or router', () => {
+  const adminRoutes = require('../routes/adminRoutes');
+  assert.equal(adminController.resetVendorPassword, undefined);
+  const resetLayers = (adminRoutes.stack || []).filter(
+    (layer) => layer.route && layer.route.path === '/vendors/:id/reset-password'
+  );
+  assert.equal(resetLayers.length, 0);
+});

@@ -1,6 +1,8 @@
 const Notification = require('../models/Notification');
+const User = require('../models/User');
 
-// Helper to create notifications programmatically across controllers & crons
+// Helper to create notifications programmatically across controllers & crons.
+// When recipient is null and recipientType is 'admin', fans out to every admin/super_admin user.
 const createInAppNotification = async ({
   recipient,
   recipientType = 'customer',
@@ -11,7 +13,27 @@ const createInAppNotification = async ({
   metadata = {}
 }) => {
   try {
-    if (!recipient || !title || !message) return null;
+    if (!title || !message) return null;
+
+    if (!recipient && recipientType === 'admin') {
+      const admins = await User.find({ role: { $in: ['admin', 'super_admin'] } })
+        .select('_id')
+        .lean();
+      if (!Array.isArray(admins) || admins.length === 0) return [];
+      const docs = admins.map((adm) => ({
+        recipient: adm._id,
+        recipientType: 'admin',
+        title,
+        message,
+        type,
+        link,
+        metadata
+      }));
+      return await Notification.insertMany(docs);
+    }
+
+    if (!recipient) return null;
+
     const notification = await Notification.create({
       recipient,
       recipientType,

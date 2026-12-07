@@ -9,14 +9,14 @@ const Transaction = require("../models/Transaction");
 const Wallet = require("../models/Wallet");
 const { createInAppNotification } = require("./notificationController");
 const bcrypt = require("bcryptjs");
-const crypto = require("crypto");
-const { sendEmail } = require("../utils/emailService");
+const { sendEmail, sendVendorEmail } = require("../utils/emailService");
 const {
   generateEmailTemplate,
   vendorApprovalTemplate,
   genericNotificationTemplate,
-  passwordResetTemplate,
+  cleanStandardEmailTemplate,
 } = require("../utils/emailTemplates");
+const { getVendorPlatformConfig, resolveExpectedRegistrationFee, escapeHtml } = require("../utils/vendorPlatformConfig");
 
 const STAFF_ROLES = ["accountant", "product_manager", "admin"];
 
@@ -333,8 +333,11 @@ const updateVendorStatus = async (req, res) => {
     }
 
     vendor.status = status;
-    if (registrationFee !== undefined) {
-      vendor.registrationFee = registrationFee;
+    if (registrationFee !== undefined && registrationFee !== "") {
+      vendor.registrationFee = Number(registrationFee);
+    } else if (status === "approved" && (!vendor.registrationFee || Number(vendor.registrationFee) <= 0)) {
+      const platformConfig = await getVendorPlatformConfig();
+      vendor.registrationFee = platformConfig.vendorRegistrationFee;
     }
     await vendor.save();
 
@@ -342,7 +345,7 @@ const updateVendorStatus = async (req, res) => {
     const user = await User.findById(vendor.userId);
     if (user) {
       if (status === "approved") {
-        user.role = "vendor_approved_unpaid";
+        user.role = vendor.paymentStatus === "paid" ? "vendor_active" : "vendor_approved_unpaid";
       } else if (status === "rejected") {
         user.role = "vendor_rejected";
       } else if (status === "suspended") {
@@ -351,24 +354,48 @@ const updateVendorStatus = async (req, res) => {
       await user.save();
     }
 
-    // Send email notification
+    // Send email and in-app notification
     try {
       if (user) {
         if (status === "approved") {
-          await sendEmail({
-            to: user.email,
-            subject: 'Your Vendor Account is Approved',
-            html: vendorApprovalTemplate(user.name, vendor.registrationFee)
-          });
+          await Promise.all([
+            sendVendorEmail({
+              to: user.email,
+              subject: 'Your Vendor Account is Approved',
+              html: vendorApprovalTemplate(user.name, vendor.registrationFee)
+            }),
+            createInAppNotification({
+              recipient: user._id,
+              recipientType: 'vendor',
+              title: 'Vendor Application Approved',
+              message: vendor.paymentStatus === 'paid'
+                ? 'Your vendor application is approved and your storefront is active.'
+                : `Congratulations! Your vendor application has been approved. Complete the R ${Number(vendor.registrationFee || 0).toFixed(2)} onboarding fee to activate your storefront.`,
+              type: 'system',
+              link: vendor.paymentStatus === 'paid' ? '/vendor/dashboard' : '/vendor/payment',
+              metadata: { vendorId: vendor._id }
+            }),
+          ]);
         } else if (status === "rejected") {
-          await sendEmail({
-            to: user.email,
-            subject: 'Update on your Vendor Application',
-            html: genericNotificationTemplate(
-              'Application Update',
-              `Dear ${user.name}, your application to become a vendor has been reviewed. Unfortunately, we are unable to approve your application at this time. Reason: ${reason || 'Not specified'}.`
-            )
-          });
+          await Promise.all([
+            sendVendorEmail({
+              to: user.email,
+              subject: 'Update on your Vendor Application',
+              html: genericNotificationTemplate(
+                'Application Update',
+                `Dear ${user.name}, your application to become a vendor has been reviewed. Unfortunately, we are unable to approve your application at this time. Reason: ${reason || 'Not specified'}.`
+              )
+            }),
+            createInAppNotification({
+              recipient: user._id,
+              recipientType: 'vendor',
+              title: 'Vendor Application Update',
+              message: `Your vendor application was not approved at this time. Reason: ${reason || 'Not specified'}.`,
+              type: 'system',
+              link: '/profile',
+              metadata: { vendorId: vendor._id }
+            }),
+          ]);
         }
       }
     } catch (err) {
@@ -495,12 +522,22 @@ const updateVendorPaymentStatus = async (req, res) => {
     const vendor = await Vendor.findById(req.params.id);
     if (!vendor) return res.status(404).json({ message: 'Vendor not found' });
     vendor.paymentStatus = paymentStatus;
+    let activatedUser = null;
+    let regFee = 0;
     if (paymentStatus === 'paid') {
+      const platformConfig = await getVendorPlatformConfig();
+      regFee = resolveExpectedRegistrationFee(vendor, platformConfig);
+      if (!vendor.registrationFee || vendor.registrationFee <= 0) {
+        vendor.registrationFee = regFee;
+      }
       if (!vendor.paidAt) {
         vendor.paidAt = new Date();
       }
       if (!vendor.maintenanceFee) {
         vendor.maintenanceFee = {};
+      }
+      if (!vendor.maintenanceFee.amount) {
+        vendor.maintenanceFee.amount = platformConfig.vendorMonthlyMaintenanceFee;
       }
       vendor.maintenanceFee.status = 'paid';
       if (!vendor.maintenanceFee.lastPaidAt) {
@@ -512,7 +549,6 @@ const updateVendorPaymentStatus = async (req, res) => {
       if (!Array.isArray(vendor.maintenanceFee.paymentHistory)) {
         vendor.maintenanceFee.paymentHistory = [];
       }
-      const regFee = Number(vendor.registrationFee || 0);
       const regRef = `REG-EFT-${vendor._id}`;
       const gsRef = `GS-${new Date().getFullYear().toString().slice(-2)}-VND-REG-${vendor._id}-${Date.now().toString().slice(-6)}`;
       vendor.maintenanceFee.paymentHistory.unshift({
@@ -544,13 +580,57 @@ const updateVendorPaymentStatus = async (req, res) => {
         console.error('Failed to create Transaction for EFT verified vendor:', txnErr);
       }
 
-      const user = await User.findById(vendor.userId);
-      if (user) {
-        user.role = 'vendor_active';
-        await user.save();
+      activatedUser = await User.findById(vendor.userId);
+      if (activatedUser) {
+        activatedUser.role = 'vendor_active';
+        await activatedUser.save();
       }
     }
     await vendor.save();
+
+    if (paymentStatus === 'paid') {
+      const businessName = vendor.businessInfo?.tradingName || vendor.businessInfo?.legalName || activatedUser?.name || 'Vendor Partner';
+      const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
+      try {
+        await Promise.all([
+          createInAppNotification({
+            recipient: vendor.userId,
+            recipientType: 'vendor',
+            title: 'Vendor Account Activated',
+            message: `Your EFT registration payment of R ${regFee.toFixed(2)} has been verified. Your storefront and vendor portal are now active!`,
+            type: 'maintenance_fee',
+            link: '/vendor/dashboard',
+            metadata: { vendorId: vendor._id }
+          }),
+          createInAppNotification({
+            recipient: null,
+            recipientType: 'admin',
+            title: 'Vendor EFT Payment Verified',
+            message: `${businessName}'s registration EFT (R ${regFee.toFixed(2)}) has been marked paid and activated.`,
+            type: 'maintenance_fee',
+            link: `/admin/vendors/${vendor._id}`,
+            metadata: { vendorId: vendor._id }
+          }),
+              activatedUser?.email
+                ? sendVendorEmail({
+                    to: activatedUser.email,
+                    subject: 'Your Vendor Storefront Is Now Active — The Grand Store',
+                    html: cleanStandardEmailTemplate(
+                      'Vendor Account Activated',
+                      `<h2 style="margin-top:0;color:#111;">Your Storefront Is Now Live</h2>
+                      <p>Dear ${escapeHtml(activatedUser.name || businessName)},</p>
+                      <p>We have verified your EFT registration payment of <strong>R ${escapeHtml(regFee.toFixed(2))}</strong> for <strong>${escapeHtml(businessName)}</strong>.</p>
+                      <p>Your vendor portal is now unlocked and you can start listing your products and managing your estate showcase.</p>
+                      <p><a href="${escapeHtml(frontendUrl)}/vendor/dashboard" style="display:inline-block;padding:10px 18px;background:#111;color:#fff;text-decoration:none;border-radius:4px;">Open Vendor Dashboard</a></p>`
+                    )
+                  })
+                : Promise.resolve()
+        ]);
+      } catch (notifErr) {
+        console.error('Failed to send EFT activation alerts:', notifErr);
+      }
+    }
+
     res.json({ message: 'Payment status updated', vendor });
   } catch (error) {
     res.status(500).json({ message: 'Server Error', error: error.message });
@@ -1262,74 +1342,6 @@ const toggleVendorActive = async (req, res) => {
   }
 };
 
-// @desc    Reset vendor password (via email link or direct temporary password)
-// @route   POST /api/admin/vendors/:id/reset-password
-// @access  Private/SuperAdmin
-const resetVendorPassword = async (req, res) => {
-  try {
-    const { id } = req.params;
-    const { action = 'send_email', password } = req.body;
-
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({ message: "Invalid vendor ID" });
-    }
-
-    const vendor = await Vendor.findById(id);
-    if (!vendor) {
-      return res.status(404).json({ message: "Vendor not found" });
-    }
-
-    const user = await User.findById(vendor.userId);
-    if (!user) {
-      return res.status(404).json({ message: "Associated user account not found" });
-    }
-
-    if (action === 'set_manual') {
-      if (!password || password.length < 6) {
-        return res.status(400).json({ message: "Password must be at least 6 characters long" });
-      }
-
-      const hashedPassword = await bcrypt.hash(password, 12);
-      user.password = hashedPassword;
-      user.mustChangePassword = true;
-      await user.save();
-
-      return res.json({
-        success: true,
-        message: `Password updated for ${user.email}. Temporary credentials set.`,
-      });
-    } else {
-      const resetToken = crypto.randomBytes(32).toString('hex');
-      user.resetPasswordToken = crypto.createHash('sha256').update(resetToken).digest('hex');
-      user.resetPasswordExpire = Date.now() + 60 * 60 * 1000;
-      await user.save();
-
-      const rawOrigin = req.headers.origin || (req.headers.referer ? (() => { try { return new URL(req.headers.referer).origin; } catch (_) { return null; } })() : null);
-      const frontendUrl = (rawOrigin || process.env.FRONTEND_URL || 'https://grandstoreglobal.com').replace(/\/$/, '');
-      const resetUrl = `${frontendUrl}/reset-password/${resetToken}`;
-
-      try {
-        await sendEmail({
-          to: user.email,
-          subject: 'Password Reset - The Grand Store Vendor Portal',
-          html: passwordResetTemplate(user.name || vendor.businessInfo?.tradingName || 'Vendor Partner', resetUrl)
-        });
-      } catch (mailErr) {
-        console.error('Failed to dispatch reset email:', mailErr);
-      }
-
-      return res.json({
-        success: true,
-        message: `Password reset link dispatched to ${user.email}.`,
-        resetUrl: process.env.NODE_ENV !== 'production' ? resetUrl : undefined
-      });
-    }
-  } catch (error) {
-    console.error('Reset Vendor Password Error:', error);
-    res.status(500).json({ message: "Server error resetting vendor password", error: error.message });
-  }
-};
-
 // @desc    Quick edit basic vendor details (store name, owner name, commission, phone, classification)
 // @route   PUT /api/admin/vendors/:id/basic-info
 // @access  Private/SuperAdmin
@@ -1411,7 +1423,6 @@ module.exports = {
   createVendor,
   deleteVendor,
   toggleVendorActive,
-  resetVendorPassword,
   updateVendorBasicInfo,
 };
 
