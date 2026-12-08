@@ -153,9 +153,9 @@ export const crmApi = {
   logCommunication: (data) => crmClient.post('/comms', data),
   logBulkCommunication: (data) => crmClient.post('/comms/bulk', data),
 
-  // Competitor Price Intelligence (Norman Goodfellows vs. Grand Store Admin Products)
+  // Competitor Price Intelligence (Norman Goodfellows & Solly Kramer's vs. Grand Store)
   getCompetitorPrices: (params) => crmClient.get('/competitor-prices', { params }),
-  getCompetitorPriceSummary: () => crmClient.get('/competitor-prices/summary'),
+  getCompetitorPriceSummary: (params) => crmClient.get('/competitor-prices/summary', { params }),
   getMonthlyPriceSummary: (params) => crmClient.get('/competitor-prices/monthly', { params }),
   syncCompetitorPricesNow: (data) => crmClient.post('/competitor-prices/sync-now', data),
   matchCompetitorProduct: (id, data) => crmClient.put(`/competitor-prices/${id}/match`, data),

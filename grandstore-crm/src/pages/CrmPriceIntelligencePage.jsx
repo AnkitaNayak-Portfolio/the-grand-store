@@ -22,6 +22,9 @@ async function getExcelJS() {
 export default function CrmPriceIntelligencePage() {
   const {
     items,
+    competitors,
+    competitorFilter,
+    setCompetitorFilter,
     summary,
     loading,
     syncing,
@@ -43,6 +46,10 @@ export default function CrmPriceIntelligencePage() {
     triggerSync
   } = useCrmCompetitorPrices();
 
+  const activeCompObj = competitors.find((c) => c.key === competitorFilter) || null;
+  const activeCompShort = activeCompObj ? activeCompObj.shortName : 'Competitors';
+  const showAllCompetitorsCols = competitorFilter === 'all';
+
   const toast = useToast();
   const [activeTab, setActiveTab] = useState('comparison'); // 'comparison' | 'monthly'
   const [exportingExcel, setExportingExcel] = useState(false);
@@ -51,6 +58,70 @@ export default function CrmPriceIntelligencePage() {
   const formatZar = (val) => {
     if (val === null || val === undefined || isNaN(val)) return '—';
     return `R ${Number(val).toLocaleString('en-ZA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  };
+
+  // Shared cell renderer for a single competitor match (NGF or Solly Kramer's)
+  const renderCompetitorCell = (matchObj, compConfig, productName) => {
+    if (!matchObj || !matchObj.matched) {
+      return (
+        <div>
+          <span className="text-slate-400 italic font-sans text-xs">Not listed</span>
+          <a
+            href={`${compConfig.baseUrl}/?s=${encodeURIComponent(productName)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-semibold text-slate-400 hover:text-blue-600"
+          >
+            <Search size={10} /> Search {compConfig.shortName}
+          </a>
+        </div>
+      );
+    }
+
+    return (
+      <div className="space-y-0.5 font-mono">
+        <div className="flex items-center gap-1.5">
+          <span className="text-sm font-extrabold text-slate-900">
+            {formatZar(matchObj.currentPrice)}
+          </span>
+          {matchObj.permalink && (
+            <a
+              href={matchObj.permalink}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={`Open on ${compConfig.domain}`}
+              className="text-blue-600 hover:text-blue-800"
+            >
+              <ExternalLink size={11} />
+            </a>
+          )}
+        </div>
+        {matchObj.isOnSale && matchObj.regularPrice > matchObj.currentPrice && (
+          <div className="flex items-center gap-1 text-[10px]">
+            <span className="text-slate-400 line-through">{formatZar(matchObj.regularPrice)}</span>
+            <span className="px-1 py-0.2 rounded text-[9px] font-extrabold bg-rose-100 text-rose-700 font-sans">PROMO</span>
+          </div>
+        )}
+        <div className="flex items-center gap-2 text-[10px] font-sans">
+          {matchObj.isInStock ? (
+            <span className="inline-flex items-center gap-1 font-bold text-emerald-700">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" /> In Stock
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 font-bold text-rose-600">
+              <span className="w-1.5 h-1.5 rounded-full bg-rose-500" /> OOS
+            </span>
+          )}
+          <span className={matchObj.varianceAmountZar < -2 ? 'text-emerald-700 font-semibold' : matchObj.varianceAmountZar > 2 ? 'text-rose-700 font-semibold' : 'text-slate-500'}>
+            {matchObj.varianceAmountZar < -2
+              ? `GS ${formatZar(Math.abs(matchObj.varianceAmountZar))} cheaper`
+              : matchObj.varianceAmountZar > 2
+              ? `GS +${formatZar(matchObj.varianceAmountZar)}`
+              : 'Matched'}
+          </span>
+        </div>
+      </div>
+    );
   };
 
   // Export Monthly Data to Excel
@@ -66,7 +137,7 @@ export default function CrmPriceIntelligencePage() {
       const workbook = new ExcelJS.Workbook();
       workbook.creator = 'The Grand Store Operations Command';
 
-      const worksheet = workbook.addWorksheet(`NGF Price Intelligence ${selectedMonth}`);
+      const worksheet = workbook.addWorksheet(`Price Intelligence ${selectedMonth}`);
 
       const headers = [
         'Product Name',
@@ -92,7 +163,7 @@ export default function CrmPriceIntelligencePage() {
         worksheet.addRow([
           item.productName || 'Unnamed Product',
           item.competitorTrackId?.sku || 'N/A',
-          item.competitorName || 'Norman Goodfellows',
+          item.competitorName || item.competitorTrackId?.competitor || 'Norman Goodfellows',
           item.month,
           item.monthStartPrice || 0,
           item.monthEndPrice || 0,
@@ -184,11 +255,11 @@ export default function CrmPriceIntelligencePage() {
               Competitor Price Intelligence
             </h1>
             <span className="px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider bg-blue-100 text-blue-700 rounded-md border border-blue-200">
-              Live Feed • Norman Goodfellows (NGF.co.za)
+              Live Feeds • {competitors.map((c) => c.shortName).join(' & ')}
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-1">
-            Retail Catalog Side-by-Side: All Grand Store retail products compared with live Norman Goodfellows competitor prices
+            Retail Catalog Side-by-Side: Grand Store retail products compared against live Norman Goodfellows &amp; Solly Kramer&rsquo;s prices
           </p>
         </div>
 
@@ -203,12 +274,59 @@ export default function CrmPriceIntelligencePage() {
             onClick={() => triggerSync()}
             disabled={syncing}
             className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl font-bold text-xs shadow-sm shadow-blue-500/25 transition-all cursor-pointer"
-            title="Scan all Grand Store retail products against live ngf.co.za prices"
+            title={`Scan Grand Store retail products against ${activeCompObj ? activeCompObj.name : 'all configured competitors'}`}
           >
             <RefreshCw size={14} className={syncing ? 'animate-spin' : ''} />
-            <span>{syncing ? 'Scanning Retail with NGF...' : 'Run Live Sync Now'}</span>
+            <span>
+              {syncing
+                ? `Scanning ${activeCompShort}...`
+                : activeCompObj
+                ? `Sync ${activeCompObj.shortName} Now`
+                : 'Run Live Sync (All)'}
+            </span>
           </button>
         </div>
+      </div>
+
+      {/* Competitor Benchmark Selector */}
+      <div className="flex flex-wrap items-center gap-2 bg-white p-2 rounded-2xl border border-slate-200 shadow-xs">
+        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 px-2">
+          Competitor Source:
+        </span>
+        <button
+          onClick={() => { setCompetitorFilter('all'); setPage(1); }}
+          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+            competitorFilter === 'all'
+              ? 'bg-blue-600 text-white shadow-xs'
+              : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+          }`}
+        >
+          All Competitors ({competitors.map((c) => c.shortName).join(' + ')})
+        </button>
+        {competitors.map((comp) => {
+          const stats = summary.byCompetitor?.[comp.key];
+          const isSelected = competitorFilter === comp.key;
+          return (
+            <button
+              key={comp.key}
+              onClick={() => { setCompetitorFilter(comp.key); setPage(1); }}
+              className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                isSelected
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              }`}
+            >
+              <span>{comp.name}</span>
+              {stats && (
+                <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-extrabold ${
+                  isSelected ? 'bg-blue-800 text-white' : 'bg-white text-slate-700'
+                }`}>
+                  {stats.matchedCount}
+                </span>
+              )}
+            </button>
+          );
+        })}
       </div>
 
       {/* 4 Top KPI Stat Cards */}
@@ -218,7 +336,7 @@ export default function CrmPriceIntelligencePage() {
           <div className="space-y-1">
             <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Retail Catalog (Admin)</p>
             <h3 className="text-2xl font-extrabold text-slate-900">{summary.totalTracked.toLocaleString()}</h3>
-            <p className="text-[11px] text-slate-500">{summary.matchedCount || 0} monitored on NGF ({summary.notListedCount || 0} exclusive)</p>
+            <p className="text-[11px] text-slate-500">{summary.matchedCount || 0} monitored on {activeCompShort} ({summary.notListedCount || 0} exclusive)</p>
           </div>
           <div className="p-3 bg-blue-50 text-blue-600 rounded-xl">
             <Compass size={22} />
@@ -242,7 +360,7 @@ export default function CrmPriceIntelligencePage() {
           <div className="space-y-1">
             <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Competitor Undercut</p>
             <h3 className="text-2xl font-extrabold text-rose-600">{summary.gsExpensiveCount}</h3>
-            <p className="text-[11px] text-rose-700 font-semibold">{summary.onSaleCount} active promos at NGF</p>
+            <p className="text-[11px] text-rose-700 font-semibold">{summary.onSaleCount} active promos at {activeCompShort}</p>
           </div>
           <div className="p-3 bg-rose-50 text-rose-600 rounded-xl">
             <AlertTriangle size={22} />
@@ -332,11 +450,11 @@ export default function CrmPriceIntelligencePage() {
               <div className="flex items-center gap-1 overflow-x-auto crm-scrollbar py-1">
                 {[
                   { key: 'all', label: 'All Retail Products', badge: summary.totalTracked },
-                  { key: 'matched', label: 'Matched on NGF', badge: summary.matchedCount, color: 'text-blue-700' },
+                  { key: 'matched', label: `Matched (${activeCompShort})`, badge: summary.matchedCount, color: 'text-blue-700' },
                   { key: 'gs_cheaper', label: 'Grand Store Cheaper', badge: summary.gsCheaperCount, color: 'text-emerald-700' },
-                  { key: 'gs_expensive', label: 'NGF Cheaper (Risk)', badge: summary.gsExpensiveCount, color: 'text-rose-700' },
+                  { key: 'gs_expensive', label: `${activeCompShort} Cheaper (Risk)`, badge: summary.gsExpensiveCount, color: 'text-rose-700' },
                   { key: 'price_matched', label: 'Price Matched', badge: summary.priceMatchedCount },
-                  { key: 'out_of_stock', label: 'NGF Out of Stock', badge: summary.competitorOosCount, color: 'text-purple-700' },
+                  { key: 'out_of_stock', label: `${activeCompShort} Out of Stock`, badge: summary.competitorOosCount, color: 'text-purple-700' },
                   { key: 'not_listed', label: 'GS Exclusive / Unlisted', badge: summary.notListedCount, color: 'text-amber-700' }
                 ].map(f => (
                   <button
@@ -387,31 +505,40 @@ export default function CrmPriceIntelligencePage() {
                     <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase tracking-wider text-[10px]">
                       <th className="py-3 px-4">Product Details</th>
                       <th className="py-3 px-4">Grand Store Admin Price</th>
-                      <th className="py-3 px-4">NGF Live Price</th>
-                      <th className="py-3 px-4">Variance (Diff)</th>
+                      {showAllCompetitorsCols ? (
+                        competitors.map((comp) => (
+                          <th key={comp.key} className="py-3 px-4">{comp.shortName} Live Price</th>
+                        ))
+                      ) : (
+                        <>
+                          <th className="py-3 px-4">{activeCompShort} Live Price</th>
+                          <th className="py-3 px-4">Variance (Diff)</th>
+                        </>
+                      )}
                       <th className="py-3 px-4">Market Position</th>
-                      <th className="py-3 px-4">NGF Stock</th>
-                      <th className="py-3 px-4 text-right">Action</th>
+                      {!showAllCompetitorsCols && <th className="py-3 px-4">{activeCompShort} Stock</th>}
+                      {!showAllCompetitorsCols && <th className="py-3 px-4 text-right">Action</th>}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 bg-white">
                     {loading ? (
                       <tr>
-                        <td colSpan={7} className="py-16 text-center text-slate-400">
+                        <td colSpan={showAllCompetitorsCols ? 4 + competitors.length : 7} className="py-16 text-center text-slate-400">
                           <div className="w-6 h-6 border-2 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto mb-2"></div>
                           Loading competitor price comparisons...
                         </td>
                       </tr>
                     ) : items.length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="py-16 text-center text-slate-400">
+                        <td colSpan={showAllCompetitorsCols ? 4 + competitors.length : 7} className="py-16 text-center text-slate-400">
                           <Compass className="mx-auto text-slate-300 mb-2" size={32} />
                           <p className="font-bold text-slate-600">No matching products found</p>
-                          <p className="text-[11px] text-slate-400 mt-1">Try adjusting your filter or click "Run Live Sync Now".</p>
+                          <p className="text-[11px] text-slate-400 mt-1">Try adjusting your filter or click &ldquo;Run Live Sync&rdquo;.</p>
                         </td>
                       </tr>
                     ) : (
                       items.map(item => {
+                        const singleCfg = activeCompObj || competitors[0];
                         return (
                           <tr key={item._id} className="hover:bg-blue-50/20 transition-colors">
                             {/* Product Name & Thumbnail (Grand Store Retail Item) */}
@@ -443,11 +570,6 @@ export default function CrmPriceIntelligencePage() {
                                     <span className="truncate max-w-[120px]">{item.category}</span>
                                     <span>•</span>
                                     <span className="text-slate-500 font-medium">Stock: {item.stock}</span>
-                                    {item.hasCompetitorMatch && (
-                                      <span className="text-blue-600 bg-blue-50 border border-blue-200 px-1 rounded text-[9px] font-bold truncate max-w-[160px]" title={item.competitorName}>
-                                        NGF: {item.competitorName}
-                                      </span>
-                                    )}
                                   </div>
                                 </div>
                               </div>
@@ -459,63 +581,73 @@ export default function CrmPriceIntelligencePage() {
                               <span className="block text-[10px] text-slate-400 font-sans font-medium">Admin Price</span>
                             </td>
 
-                            {/* NGF Live Price */}
-                            <td className="py-3 px-4 font-mono">
-                              {item.hasCompetitorMatch ? (
-                                <div>
-                                  <span className="text-sm font-extrabold text-slate-900">
-                                    {formatZar(item.competitorPrice)}
-                                  </span>
-                                  {item.competitorOnSale && item.competitorRegularPrice > item.competitorPrice && (
-                                    <div className="flex items-center gap-1 text-[10px] mt-0.5">
-                                      <span className="text-slate-400 line-through">
-                                        {formatZar(item.competitorRegularPrice)}
+                            {showAllCompetitorsCols ? (
+                              competitors.map((comp) => (
+                                <td key={comp.key} className="py-3 px-4 min-w-[175px]">
+                                  {renderCompetitorCell(item.competitorMatches?.[comp.key], comp, item.name)}
+                                </td>
+                              ))
+                            ) : (
+                              <>
+                                {/* Single Competitor Live Price */}
+                                <td className="py-3 px-4 font-mono">
+                                  {item.hasCompetitorMatch ? (
+                                    <div>
+                                      <span className="text-sm font-extrabold text-slate-900">
+                                        {formatZar(item.competitorPrice)}
                                       </span>
-                                      <span className="px-1 py-0.2 rounded text-[9px] font-extrabold bg-rose-100 text-rose-700">
-                                        PROMO
-                                      </span>
+                                      {item.competitorOnSale && item.competitorRegularPrice > item.competitorPrice && (
+                                        <div className="flex items-center gap-1 text-[10px] mt-0.5">
+                                          <span className="text-slate-400 line-through">
+                                            {formatZar(item.competitorRegularPrice)}
+                                          </span>
+                                          <span className="px-1 py-0.2 rounded text-[9px] font-extrabold bg-rose-100 text-rose-700">
+                                            PROMO
+                                          </span>
+                                        </div>
+                                      )}
+                                    </div>
+                                  ) : (
+                                    <div>
+                                      <span className="text-slate-400 italic font-sans text-xs">Not listed at {singleCfg.shortName}</span>
+                                      <span className="block text-[10px] text-amber-600 font-semibold">GS Exclusive Advantage</span>
                                     </div>
                                   )}
-                                </div>
-                              ) : (
-                                <div>
-                                  <span className="text-slate-400 italic font-sans text-xs">Not listed at NGF</span>
-                                  <span className="block text-[10px] text-amber-600 font-semibold">GS Exclusive Advantage</span>
-                                </div>
-                              )}
-                            </td>
+                                </td>
 
-                            {/* Variance (Diff) */}
-                            <td className="py-3 px-4 font-mono">
-                              {item.hasCompetitorMatch ? (
-                                <div>
-                                  <span className={`text-xs font-extrabold ${
-                                    item.varianceAmountZar < -2
-                                      ? 'text-emerald-600'
-                                      : item.varianceAmountZar > 2
-                                      ? 'text-rose-600'
-                                      : 'text-slate-600'
-                                  }`}>
-                                    {item.varianceAmountZar > 0 ? `+${formatZar(item.varianceAmountZar)}` : formatZar(item.varianceAmountZar)}
-                                  </span>
-                                  <span className={`text-[10px] block font-semibold ${
-                                    item.variancePercent < -0.5
-                                      ? 'text-emerald-700'
-                                      : item.variancePercent > 0.5
-                                      ? 'text-rose-700'
-                                      : 'text-slate-400 font-normal'
-                                  }`}>
-                                    {item.variancePercent < -0.5 
-                                      ? `${Math.abs(item.variancePercent)}% cheaper`
-                                      : item.variancePercent > 0.5
-                                      ? `+${item.variancePercent}% higher`
-                                      : 'Exact Match (0%)'}
-                                  </span>
-                                </div>
-                              ) : (
-                                <span className="text-slate-300 text-xs">—</span>
-                              )}
-                            </td>
+                                {/* Variance (Diff) */}
+                                <td className="py-3 px-4 font-mono">
+                                  {item.hasCompetitorMatch ? (
+                                    <div>
+                                      <span className={`text-xs font-extrabold ${
+                                        item.varianceAmountZar < -2
+                                          ? 'text-emerald-600'
+                                          : item.varianceAmountZar > 2
+                                          ? 'text-rose-600'
+                                          : 'text-slate-600'
+                                      }`}>
+                                        {item.varianceAmountZar > 0 ? `+${formatZar(item.varianceAmountZar)}` : formatZar(item.varianceAmountZar)}
+                                      </span>
+                                      <span className={`text-[10px] block font-semibold ${
+                                        item.variancePercent < -0.5
+                                          ? 'text-emerald-700'
+                                          : item.variancePercent > 0.5
+                                          ? 'text-rose-700'
+                                          : 'text-slate-400 font-normal'
+                                      }`}>
+                                        {item.variancePercent < -0.5
+                                          ? `${Math.abs(item.variancePercent)}% cheaper`
+                                          : item.variancePercent > 0.5
+                                          ? `+${item.variancePercent}% higher`
+                                          : 'Exact Match (0%)'}
+                                      </span>
+                                    </div>
+                                  ) : (
+                                    <span className="text-slate-300 text-xs">—</span>
+                                  )}
+                                </td>
+                              </>
+                            )}
 
                             {/* Market Position Badge */}
                             <td className="py-3 px-4">
@@ -531,7 +663,7 @@ export default function CrmPriceIntelligencePage() {
                               )}
                               {item.hasCompetitorMatch && item.marketPosition === 'gs_expensive' && (
                                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-rose-100 text-rose-800 border border-rose-200">
-                                  <AlertTriangle size={11} /> NGF Cheaper
+                                  <AlertTriangle size={11} /> {showAllCompetitorsCols ? 'Undercut' : `${singleCfg.shortName} Cheaper`}
                                 </span>
                               )}
                               {item.hasCompetitorMatch && item.marketPosition === 'price_matched' && (
@@ -541,56 +673,60 @@ export default function CrmPriceIntelligencePage() {
                               )}
                               {item.hasCompetitorMatch && item.marketPosition === 'competitor_out_of_stock' && (
                                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-purple-100 text-purple-800 border border-purple-200">
-                                  <PackageX size={11} /> NGF Out of Stock
+                                  <PackageX size={11} /> {showAllCompetitorsCols ? 'Competitors OOS' : `${singleCfg.shortName} OOS`}
                                 </span>
                               )}
                             </td>
 
-                            {/* NGF In-Stock Status */}
-                            <td className="py-3 px-4">
-                              {!item.hasCompetitorMatch ? (
-                                <span className="text-slate-400 text-xs italic">Unlisted</span>
-                              ) : item.competitorInStock === true ? (
-                                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700">
-                                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                                  <span>In Stock</span>
-                                </span>
-                              ) : item.competitorInStock === false ? (
-                                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-600">
-                                  <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
-                                  <span>Out of Stock</span>
-                                </span>
-                              ) : (
-                                <span className="text-slate-400 text-xs">—</span>
-                              )}
-                            </td>
+                            {!showAllCompetitorsCols && (
+                              <>
+                                {/* Competitor In-Stock Status */}
+                                <td className="py-3 px-4">
+                                  {!item.hasCompetitorMatch ? (
+                                    <span className="text-slate-400 text-xs italic">Unlisted</span>
+                                  ) : item.competitorInStock === true ? (
+                                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700">
+                                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                      <span>In Stock</span>
+                                    </span>
+                                  ) : item.competitorInStock === false ? (
+                                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-600">
+                                      <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
+                                      <span>Out of Stock</span>
+                                    </span>
+                                  ) : (
+                                    <span className="text-slate-400 text-xs">—</span>
+                                  )}
+                                </td>
 
-                            {/* Actions */}
-                            <td className="py-3 px-4 text-right">
-                              {item.hasCompetitorMatch && item.competitorPermalink ? (
-                                <a
-                                  href={item.competitorPermalink}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg text-xs font-bold transition-colors"
-                                  title="View live product page on ngf.co.za"
-                                >
-                                  <ExternalLink size={12} />
-                                  <span className="hidden sm:inline">View NGF</span>
-                                </a>
-                              ) : (
-                                <a
-                                  href={`https://www.ngf.co.za/?s=${encodeURIComponent(item.name)}`}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-xs font-semibold transition-colors"
-                                  title="Search product on ngf.co.za"
-                                >
-                                  <Search size={12} />
-                                  <span className="hidden sm:inline">Search NGF</span>
-                                </a>
-                              )}
-                            </td>
+                                {/* Actions */}
+                                <td className="py-3 px-4 text-right">
+                                  {item.hasCompetitorMatch && item.competitorPermalink ? (
+                                    <a
+                                      href={item.competitorPermalink}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg text-xs font-bold transition-colors"
+                                      title={`View live product page on ${singleCfg.domain}`}
+                                    >
+                                      <ExternalLink size={12} />
+                                      <span className="hidden sm:inline">View {singleCfg.shortName}</span>
+                                    </a>
+                                  ) : (
+                                    <a
+                                      href={`${singleCfg.baseUrl}/?s=${encodeURIComponent(item.name)}`}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-xs font-semibold transition-colors"
+                                      title={`Search product on ${singleCfg.domain}`}
+                                    >
+                                      <Search size={12} />
+                                      <span className="hidden sm:inline">Search {singleCfg.shortName}</span>
+                                    </a>
+                                  )}
+                                </td>
+                              </>
+                            )}
                           </tr>
                         );
                       })
@@ -657,6 +793,7 @@ export default function CrmPriceIntelligencePage() {
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase tracking-wider text-[10px]">
                       <th className="py-3 px-4">Product Name</th>
+                      <th className="py-3 px-4">Competitor</th>
                       <th className="py-3 px-4">Month Opening</th>
                       <th className="py-3 px-4">Month Closing</th>
                       <th className="py-3 px-4">Monthly Low / High</th>
@@ -669,14 +806,14 @@ export default function CrmPriceIntelligencePage() {
                   <tbody className="divide-y divide-slate-100 bg-white">
                     {monthlyLoading ? (
                       <tr>
-                        <td colSpan={8} className="py-16 text-center text-slate-400">
+                        <td colSpan={9} className="py-16 text-center text-slate-400">
                           <div className="w-6 h-6 border-2 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto mb-2"></div>
                           Loading monthly price intelligence data...
                         </td>
                       </tr>
                     ) : monthlyItems.length === 0 ? (
                       <tr>
-                        <td colSpan={8} className="py-16 text-center text-slate-400">
+                        <td colSpan={9} className="py-16 text-center text-slate-400">
                           <Calendar className="mx-auto text-slate-300 mb-2" size={32} />
                           <p className="font-bold text-slate-600">No monthly summary records for {selectedMonth}</p>
                           <p className="text-[11px] text-slate-400 mt-1">Run "Live Sync Now" to generate monthly snapshots.</p>
@@ -693,6 +830,13 @@ export default function CrmPriceIntelligencePage() {
                                 SKU: {item.competitorTrackId.sku}
                               </span>
                             )}
+                          </td>
+
+                          {/* Competitor Badge */}
+                          <td className="py-3 px-4">
+                            <span className="inline-flex px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200 whitespace-nowrap">
+                              {item.competitorName || item.competitorTrackId?.competitor || 'Norman Goodfellows'}
+                            </span>
                           </td>
 
                           {/* Opening Price */}

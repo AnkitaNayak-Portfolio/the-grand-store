@@ -2,10 +2,17 @@ import { useState, useEffect, useCallback } from 'react';
 import { crmApi } from '../services/crmApi';
 import { useToast } from '../context/ToastContext';
 
+const DEFAULT_COMPETITORS = [
+  { key: 'ngf', name: 'Norman Goodfellows', shortName: 'NGF', domain: 'ngf.co.za', baseUrl: 'https://www.ngf.co.za' },
+  { key: 'solly_kramers', name: "Solly Kramer's Parkhurst", shortName: "Solly Kramer's", domain: 'skpondemand.co.za', baseUrl: 'https://skpondemand.co.za' }
+];
+
 export function useCrmCompetitorPrices() {
   const toast = useToast();
 
   const [items, setItems] = useState([]);
+  const [competitors, setCompetitors] = useState(DEFAULT_COMPETITORS);
+  const [competitorFilter, setCompetitorFilter] = useState('all');
   const [summary, setSummary] = useState({
     totalTracked: 0,
     gsCheaperCount: 0,
@@ -15,7 +22,8 @@ export function useCrmCompetitorPrices() {
     onSaleCount: 0,
     matchedCount: 0,
     notListedCount: 0,
-    lastScrapedAt: null
+    lastScrapedAt: null,
+    byCompetitor: {}
   });
 
   const [loading, setLoading] = useState(true);
@@ -39,20 +47,24 @@ export function useCrmCompetitorPrices() {
   // Fetch KPI Summary
   const fetchSummary = useCallback(async () => {
     try {
-      const res = await crmApi.getCompetitorPriceSummary();
+      const res = await crmApi.getCompetitorPriceSummary({ competitor: competitorFilter });
       if (res.data?.success) {
         setSummary(res.data.summary);
+        if (Array.isArray(res.data.competitors) && res.data.competitors.length > 0) {
+          setCompetitors(res.data.competitors);
+        }
       }
     } catch (err) {
       console.warn('Failed to load competitor price summary:', err.message);
     }
-  }, []);
+  }, [competitorFilter]);
 
   // Fetch Live Comparison Products
   const fetchPrices = useCallback(async () => {
     setLoading(true);
     try {
       const res = await crmApi.getCompetitorPrices({
+        competitor: competitorFilter,
         position: positionFilter,
         search: searchQuery,
         page,
@@ -60,6 +72,9 @@ export function useCrmCompetitorPrices() {
       });
       if (res.data?.success) {
         setItems(res.data.items);
+        if (Array.isArray(res.data.competitors) && res.data.competitors.length > 0) {
+          setCompetitors(res.data.competitors);
+        }
         setTotalPages(res.data.totalPages || 1);
         setTotalCount(res.data.total || 0);
       }
@@ -70,7 +85,7 @@ export function useCrmCompetitorPrices() {
     } finally {
       setLoading(false);
     }
-  }, [positionFilter, searchQuery, page]);
+  }, [competitorFilter, positionFilter, searchQuery, page]);
 
   // Fetch Monthly Price Summary
   const fetchMonthly = useCallback(async () => {
@@ -78,6 +93,7 @@ export function useCrmCompetitorPrices() {
     try {
       const res = await crmApi.getMonthlyPriceSummary({
         month: selectedMonth,
+        competitor: competitorFilter,
         search: monthlySearch,
         limit: 100
       });
@@ -92,7 +108,7 @@ export function useCrmCompetitorPrices() {
     } finally {
       setMonthlyLoading(false);
     }
-  }, [selectedMonth, monthlySearch]);
+  }, [selectedMonth, competitorFilter, monthlySearch]);
 
   useEffect(() => {
     fetchSummary();
@@ -109,9 +125,14 @@ export function useCrmCompetitorPrices() {
   // Trigger On-Demand Sync
   const triggerSync = async (maxProducts = 1000) => {
     setSyncing(true);
+    const activeComp = competitors.find((c) => c.key === competitorFilter);
+    const label = activeComp ? activeComp.name : competitors.map((c) => c.shortName).join(' & ');
     try {
-      toast.info(`Initiating live synchronization of ${maxProducts} products from Norman Goodfellows...`);
-      const res = await crmApi.syncCompetitorPricesNow({ maxProducts });
+      toast.info(`Initiating live synchronization with ${label}...`);
+      const res = await crmApi.syncCompetitorPricesNow({
+        competitor: competitorFilter,
+        maxProducts
+      });
       if (res.data?.success) {
         toast.success(res.data.message || 'Competitor prices synced successfully!');
         await Promise.all([fetchPrices(), fetchSummary(), fetchMonthly()]);
@@ -146,6 +167,9 @@ export function useCrmCompetitorPrices() {
 
   return {
     items,
+    competitors,
+    competitorFilter,
+    setCompetitorFilter,
     summary,
     loading,
     syncing,
