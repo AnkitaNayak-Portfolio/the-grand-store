@@ -9,9 +9,8 @@ const CompetitorPriceTrackSchema = new mongoose.Schema({
   externalId: { 
     type: Number, 
     required: true, 
-    unique: true, 
     index: true 
-  }, // NGF WooCommerce Product ID
+  }, // Competitor store product ID
   sku: { 
     type: String, 
     index: true, 
@@ -133,6 +132,26 @@ const CompetitorPriceTrackSchema = new mongoose.Schema({
   lastScrapedAt: { type: Date, default: Date.now }
 }, { timestamps: true });
 
+CompetitorPriceTrackSchema.index({ competitor: 1, externalId: 1 }, { unique: true });
 CompetitorPriceTrackSchema.index({ cleanName: 'text', name: 'text', sku: 'text' });
+
+/**
+ * Drops legacy single-field unique index `externalId_1` if present and ensures
+ * the compound `{ competitor, externalId }` unique index is active.
+ */
+CompetitorPriceTrackSchema.statics.ensureMultiCompetitorIndexes = async function () {
+  try {
+    const indexes = await this.collection.indexes();
+    const legacy = indexes.find(
+      (idx) => idx.name === 'externalId_1' && idx.unique
+    );
+    if (legacy) {
+      await this.collection.dropIndex('externalId_1');
+    }
+    await this.syncIndexes();
+  } catch (err) {
+    console.warn('[CompetitorPriceTrack] Index sync warning:', err.message);
+  }
+};
 
 module.exports = mongoose.models.CompetitorPriceTrack || mongoose.model('CompetitorPriceTrack', CompetitorPriceTrackSchema);

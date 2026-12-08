@@ -3,40 +3,156 @@ const CompetitorMonthlySummary = require('../../models/CompetitorMonthlySummary'
 const Product = require('../../models/Product');
 const ngfScraperService = require('../../services/ngfScraperService');
 
+const {
+  COMPETITORS,
+  resolveCompetitorFilter,
+  getConfiguredCompetitors,
+  computeMarketPosition,
+  parsePrice,
+} = ngfScraperService;
+
 /**
- * Helper to parse numeric price
+ * Resolves a track's configured competitor metadata entry (defaults to NGF).
  */
-function parsePrice(val) {
-  if (val === null || val === undefined) return 0;
-  if (typeof val === 'number') return val;
-  const cleaned = String(val).replace(/[^0-9\.]/g, '');
-  const num = parseFloat(cleaned);
-  return isNaN(num) ? 0 : num;
+function findCompetitorConfig(competitorName) {
+  const norm = String(competitorName || 'Norman Goodfellows').trim().toLowerCase();
+  return (
+    COMPETITORS.find((c) => c.name.toLowerCase() === norm || c.key === norm) ||
+    COMPETITORS[0]
+  );
 }
 
 /**
- * Get paginated competitor price tracking matrix with filters
- * Anchored on Grand Store Retail Products (the exact catalog from Superadmin Retail Products tab)
+ * Normalizes a single CompetitorPriceTrack record into a comparison snapshot against gsPrice.
+ */
+function buildMatchSnapshot(track, gsPrice) {
+  const cfg = findCompetitorConfig(track.competitor);
+  const compPrice = Number(track.currentPrice || 0);
+  const varianceAmountZar = Math.round((gsPrice - compPrice) * 100) / 100;
+  const variancePercent =
+    compPrice > 0 ? Math.round(((gsPrice - compPrice) / compPrice) * 1000) / 10 : 0;
+  const marketPosition = computeMarketPosition(gsPrice, compPrice, track.isInStock);
+
+  return {
+    matched: true,
+    competitorKey: cfg.key,
+    competitorName: cfg.name,
+    shortName: cfg.shortName,
+    trackId: track._id,
+    sku: track.sku || '',
+    name: track.name,
+    currentPrice: compPrice,
+    regularPrice: track.regularPrice || null,
+    salePrice: track.salePrice || null,
+    isOnSale: Boolean(track.isOnSale),
+    isInStock: Boolean(track.isInStock),
+    permalink: track.permalink || '',
+    imageUrl: track.imageUrl || '',
+    varianceAmountZar,
+    variancePercent,
+    marketPosition,
+    lastScrapedAt: track.lastScrapedAt || null,
+  };
+}
+
+/**
+ * Computes product-level benchmark metrics & per-competitor map for one Grand Store product.
+ */
+function summarizeProductCompetition(trackMapForProduct, gsPrice, selectedComp) {
+  const competitorMatches = {};
+  const matchedSnapshots = [];
+
+  const relevantConfigs = selectedComp ? [selectedComp] : COMPETITORS;
+  for (const cfg of relevantConfigs) {
+    const track = trackMapForProduct?.get(cfg.key) || null;
+    if (track) {
+      const snap = buildMatchSnapshot(track, gsPrice);
+      competitorMatches[cfg.key] = snap;
+      matchedSnapshots.push(snap);
+    } else {
+      competitorMatches[cfg.key] = {
+        matched: false,
+        competitorKey: cfg.key,
+        competitorName: cfg.name,
+        shortName: cfg.shortName,
+      };
+    }
+  }
+
+  if (matchedSnapshots.length === 0) {
+    return {
+      competitorMatches,
+      hasCompetitorMatch: false,
+      primaryMatch: null,
+      marketPosition: 'not_listed',
+    };
+  }
+
+  const inStockMatches = matchedSnapshots.filter((m) => m.isInStock);
+  const poolForLowest = inStockMatches.length > 0 ? inStockMatches : matchedSnapshots;
+  const primaryMatch = poolForLowest.reduce((best, cur) =>
+    cur.currentPrice < best.currentPrice ? cur : best
+  );
+
+  let marketPosition = primaryMatch.marketPosition;
+  if (!selectedComp) {
+    if (inStockMatches.length === 0) {
+      marketPosition = 'competitor_out_of_stock';
+    } else if (inStockMatches.some((m) => m.varianceAmountZar > 2)) {
+      marketPosition = 'gs_expensive';
+    } else if (inStockMatches.every((m) => m.varianceAmountZar < -2)) {
+      marketPosition = 'gs_cheaper';
+    } else {
+      marketPosition = 'price_matched';
+    }
+  }
+
+  return {
+    competitorMatches,
+    hasCompetitorMatch: true,
+    primaryMatch,
+    marketPosition,
+  };
+}
+
+/**
+ * Groups matched CompetitorPriceTrack records by productId -> Map<competitorKey, track>.
+ */
+function groupTracksByProduct(tracks) {
+  const grouped = new Map();
+  for (const t of tracks) {
+    if (!t.matchedProduct) continue;
+    const pid = t.matchedProduct.toString();
+    const cfg = findCompetitorConfig(t.competitor);
+    if (!grouped.has(pid)) grouped.set(pid, new Map());
+    grouped.get(pid).set(cfg.key, t);
+  }
+  return grouped;
+}
+
+/**
+ * Get paginated competitor price tracking matrix with filters.
+ * Anchored on Grand Store Retail Products (supporting NGF + Solly Kramer's).
  */
 exports.getCompetitorPrices = async (req, res) => {
   try {
-    const { 
-      position, 
-      search, 
-      category, 
-      page = 1, 
-      limit = 40, 
-      sortBy = 'name', 
-      sortOrder = 'asc' 
+    const {
+      competitor = 'all',
+      position,
+      search,
+      category,
+      page = 1,
+      limit = 40,
+      sortBy = 'name',
+      sortOrder = 'asc',
     } = req.query;
 
-    // 1. Fetch all Grand Store retail products (the exact same catalog as superadmin Retail Products)
-    const productQuery = { isCatalogDuplicate: { $ne: true } };
+    const selectedComp = resolveCompetitorFilter(competitor);
 
+    const productQuery = { isCatalogDuplicate: { $ne: true } };
     if (category && category !== 'all') {
       productQuery.category = { $regex: category, $options: 'i' };
     }
-
     if (search && search.trim()) {
       const q = search.trim();
       productQuery.$or = [
@@ -44,37 +160,33 @@ exports.getCompetitorPrices = async (req, res) => {
         { brand: { $regex: q, $options: 'i' } },
         { id: { $regex: q, $options: 'i' } },
         { sku: { $regex: q, $options: 'i' } },
-        { category: { $regex: q, $options: 'i' } }
+        { category: { $regex: q, $options: 'i' } },
       ];
     }
 
-    const allGsProducts = await Product.find(productQuery)
-      .select('name price brand category stock image images id sku')
-      .lean();
-
-    // 2. Fetch all competitor tracks
-    const allTracks = await CompetitorPriceTrack.find({ matchedProduct: { $ne: null } }).lean();
-    const trackMap = new Map();
-    for (const t of allTracks) {
-      if (t.matchedProduct) {
-        trackMap.set(t.matchedProduct.toString(), t);
-      }
+    const trackQuery = { matchedProduct: { $ne: null } };
+    if (selectedComp) {
+      trackQuery.competitor = selectedComp.name;
     }
 
-    // 3. Combine into Side-by-Side matrix
-    let matrix = allGsProducts.map(p => {
-      const track = trackMap.get(p._id.toString());
-      const gsPrice = parsePrice(p.price);
-      const ngfPrice = track ? track.currentPrice : null;
-      const varianceAmountZar = track ? Math.round((gsPrice - track.currentPrice) * 100) / 100 : 0;
-      const variancePercent = track && track.currentPrice > 0 
-        ? Math.round(((gsPrice - track.currentPrice) / track.currentPrice) * 1000) / 10 
-        : 0;
+    const [allGsProducts, allTracks] = await Promise.all([
+      Product.find(productQuery).select('name price brand category stock image images id sku').lean(),
+      CompetitorPriceTrack.find(trackQuery).lean(),
+    ]);
 
-      let marketPosition = 'not_listed';
-      if (track) {
-        marketPosition = track.marketPosition;
-      }
+    const groupedTracks = groupTracksByProduct(allTracks);
+    const defaultCfg = selectedComp || COMPETITORS[0];
+
+    let matrix = allGsProducts.map((p) => {
+      const gsPrice = parsePrice(p.price);
+      const {
+        competitorMatches,
+        hasCompetitorMatch,
+        primaryMatch,
+        marketPosition,
+      } = summarizeProductCompetition(groupedTracks.get(p._id.toString()), gsPrice, selectedComp);
+
+      const anyOnSale = Object.values(competitorMatches).some((m) => m.matched && m.isOnSale);
 
       return {
         _id: p._id,
@@ -85,58 +197,70 @@ exports.getCompetitorPrices = async (req, res) => {
         image: p.image || (Array.isArray(p.images) && p.images[0]) || '',
         stock: p.stock || 0,
         grandStorePrice: gsPrice,
-        
-        // Competitor (Norman Goodfellows)
-        competitorTrackId: track?._id || null,
-        hasCompetitorMatch: Boolean(track),
-        competitor: 'Norman Goodfellows',
-        competitorName: track ? track.name : 'Not listed at NGF',
-        competitorSku: track?.sku || '',
-        competitorPrice: ngfPrice,
-        competitorRegularPrice: track?.regularPrice || null,
-        competitorSalePrice: track?.salePrice || null,
-        competitorInStock: track ? track.isInStock : null,
-        competitorOnSale: track ? track.isOnSale : false,
-        competitorPermalink: track?.permalink || `https://www.ngf.co.za/?s=${encodeURIComponent(p.name)}`,
-        competitorImageUrl: track?.imageUrl || '',
-        varianceAmountZar,
-        variancePercent,
+
+        // Primary / Benchmark Competitor fields (backward-compatible)
+        competitorTrackId: primaryMatch?.trackId || null,
+        hasCompetitorMatch,
+        competitor: primaryMatch?.competitorName || defaultCfg.name,
+        competitorKey: primaryMatch?.competitorKey || defaultCfg.key,
+        competitorName: primaryMatch ? primaryMatch.name : `Not listed on ${selectedComp ? selectedComp.shortName : 'competitors'}`,
+        competitorSku: primaryMatch?.sku || '',
+        competitorPrice: primaryMatch ? primaryMatch.currentPrice : null,
+        competitorRegularPrice: primaryMatch?.regularPrice || null,
+        competitorSalePrice: primaryMatch?.salePrice || null,
+        competitorInStock: primaryMatch ? primaryMatch.isInStock : null,
+        competitorOnSale: anyOnSale,
+        competitorPermalink: primaryMatch?.permalink || `${defaultCfg.baseUrl}/?s=${encodeURIComponent(p.name)}`,
+        competitorImageUrl: primaryMatch?.imageUrl || '',
+        varianceAmountZar: primaryMatch ? primaryMatch.varianceAmountZar : 0,
+        variancePercent: primaryMatch ? primaryMatch.variancePercent : 0,
         marketPosition,
-        lastScrapedAt: track?.lastScrapedAt || null
+        lastScrapedAt: primaryMatch?.lastScrapedAt || null,
+
+        // Multi-competitor breakdown keyed by competitorKey ('ngf', 'solly_kramers')
+        competitorMatches,
       };
     });
 
-    // 4. Position filtering
     if (position && position !== 'all') {
       if (position === 'matched') {
-        matrix = matrix.filter(m => m.hasCompetitorMatch);
+        matrix = matrix.filter((m) => m.hasCompetitorMatch);
       } else if (position === 'gs_cheaper') {
-        matrix = matrix.filter(m => m.hasCompetitorMatch && m.marketPosition === 'gs_cheaper');
+        matrix = matrix.filter((m) => m.hasCompetitorMatch && m.marketPosition === 'gs_cheaper');
       } else if (position === 'gs_expensive') {
-        matrix = matrix.filter(m => m.hasCompetitorMatch && m.marketPosition === 'gs_expensive');
+        matrix = matrix.filter((m) => m.hasCompetitorMatch && m.marketPosition === 'gs_expensive');
       } else if (position === 'price_matched') {
-        matrix = matrix.filter(m => m.hasCompetitorMatch && m.marketPosition === 'price_matched');
+        matrix = matrix.filter((m) => m.hasCompetitorMatch && m.marketPosition === 'price_matched');
       } else if (position === 'on_sale') {
-        matrix = matrix.filter(m => m.hasCompetitorMatch && m.competitorOnSale);
+        matrix = matrix.filter((m) => m.hasCompetitorMatch && m.competitorOnSale);
       } else if (position === 'out_of_stock') {
-        matrix = matrix.filter(m => m.hasCompetitorMatch && m.competitorInStock === false);
+        matrix = matrix.filter((m) => m.hasCompetitorMatch && m.marketPosition === 'competitor_out_of_stock');
       } else if (position === 'not_listed') {
-        matrix = matrix.filter(m => !m.hasCompetitorMatch);
+        matrix = matrix.filter((m) => !m.hasCompetitorMatch);
       }
     }
 
-    // 5. Sorting
     if (sortBy === 'variance') {
-      matrix.sort((a, b) => sortOrder === 'asc' ? a.varianceAmountZar - b.varianceAmountZar : b.varianceAmountZar - a.varianceAmountZar);
+      matrix.sort((a, b) =>
+        sortOrder === 'asc'
+          ? a.varianceAmountZar - b.varianceAmountZar
+          : b.varianceAmountZar - a.varianceAmountZar
+      );
     } else if (sortBy === 'price') {
-      matrix.sort((a, b) => sortOrder === 'asc' ? a.grandStorePrice - b.grandStorePrice : b.grandStorePrice - a.grandStorePrice);
+      matrix.sort((a, b) =>
+        sortOrder === 'asc'
+          ? a.grandStorePrice - b.grandStorePrice
+          : b.grandStorePrice - a.grandStorePrice
+      );
     } else {
-      matrix.sort((a, b) => sortOrder === 'asc' ? a.name.localeCompare(b.name) : b.name.localeCompare(a.name));
+      matrix.sort((a, b) =>
+        sortOrder === 'asc' ? a.name.localeCompare(b.name) : b.name.localeCompare(a.name)
+      );
     }
 
     const total = matrix.length;
-    const pageNum = Math.max(parseInt(page) || 1, 1);
-    const limitNum = Math.min(Math.max(parseInt(limit) || 40, 1), 200);
+    const pageNum = Math.max(parseInt(page, 10) || 1, 1);
+    const limitNum = Math.min(Math.max(parseInt(limit, 10) || 40, 1), 200);
     const skip = (pageNum - 1) * limitNum;
     const paginatedItems = matrix.slice(skip, skip + limitNum);
 
@@ -146,7 +270,9 @@ exports.getCompetitorPrices = async (req, res) => {
       total,
       page: pageNum,
       totalPages: Math.ceil(total / limitNum) || 1,
-      items: paginatedItems
+      competitorFilter: selectedComp ? selectedComp.key : 'all',
+      competitors: getConfiguredCompetitors(),
+      items: paginatedItems,
     });
   } catch (error) {
     console.error('Error fetching competitor prices:', error);
@@ -155,14 +281,26 @@ exports.getCompetitorPrices = async (req, res) => {
 };
 
 /**
- * Get executive summary & KPI indicators for competitor tracking
+ * Get executive summary & KPI indicators for competitor tracking (filtered or aggregated).
  */
 exports.getCompetitorPriceSummary = async (req, res) => {
   try {
-    const totalRetail = await Product.countDocuments({ isCatalogDuplicate: { $ne: true } });
-    const tracks = await CompetitorPriceTrack.find({ matchedProduct: { $ne: null } }).lean();
+    const { competitor = 'all' } = req.query || {};
+    const selectedComp = resolveCompetitorFilter(competitor);
 
-    let matchedCount = tracks.length;
+    const trackQuery = { matchedProduct: { $ne: null } };
+    if (selectedComp) {
+      trackQuery.competitor = selectedComp.name;
+    }
+
+    const [allProducts, tracks] = await Promise.all([
+      Product.find({ isCatalogDuplicate: { $ne: true } }).select('_id price').lean(),
+      CompetitorPriceTrack.find(trackQuery).lean(),
+    ]);
+
+    const groupedTracks = groupTracksByProduct(tracks);
+
+    let matchedCount = 0;
     let gsCheaperCount = 0;
     let gsExpensiveCount = 0;
     let priceMatchedCount = 0;
@@ -170,23 +308,66 @@ exports.getCompetitorPriceSummary = async (req, res) => {
     let onSaleCount = 0;
     let latestScraped = null;
 
+    const byCompetitor = {};
+    for (const cfg of COMPETITORS) {
+      byCompetitor[cfg.key] = {
+        key: cfg.key,
+        name: cfg.name,
+        shortName: cfg.shortName,
+        matchedCount: 0,
+        gsCheaperCount: 0,
+        gsExpensiveCount: 0,
+        priceMatchedCount: 0,
+        competitorOosCount: 0,
+        onSaleCount: 0,
+        lastScrapedAt: null,
+      };
+    }
+
     for (const t of tracks) {
-      if (t.marketPosition === 'gs_cheaper') gsCheaperCount++;
-      if (t.marketPosition === 'gs_expensive') gsExpensiveCount++;
-      if (t.marketPosition === 'price_matched') priceMatchedCount++;
-      if (t.isInStock === false || t.marketPosition === 'competitor_out_of_stock') competitorOosCount++;
-      if (t.isOnSale) onSaleCount++;
+      const cfg = findCompetitorConfig(t.competitor);
+      const bucket = byCompetitor[cfg.key];
+      if (!bucket) continue;
+      bucket.matchedCount++;
+      if (t.marketPosition === 'gs_cheaper') bucket.gsCheaperCount++;
+      if (t.marketPosition === 'gs_expensive') bucket.gsExpensiveCount++;
+      if (t.marketPosition === 'price_matched') bucket.priceMatchedCount++;
+      if (t.isInStock === false || t.marketPosition === 'competitor_out_of_stock') bucket.competitorOosCount++;
+      if (t.isOnSale) bucket.onSaleCount++;
+      if (t.lastScrapedAt && (!bucket.lastScrapedAt || new Date(t.lastScrapedAt) > new Date(bucket.lastScrapedAt))) {
+        bucket.lastScrapedAt = t.lastScrapedAt;
+      }
       if (t.lastScrapedAt && (!latestScraped || new Date(t.lastScrapedAt) > new Date(latestScraped))) {
         latestScraped = t.lastScrapedAt;
       }
     }
 
-    const notListedCount = Math.max(0, totalRetail - matchedCount);
+    for (const p of allProducts) {
+      const gsPrice = parsePrice(p.price);
+      const { competitorMatches, hasCompetitorMatch, marketPosition } = summarizeProductCompetition(
+        groupedTracks.get(p._id.toString()),
+        gsPrice,
+        selectedComp
+      );
+      if (!hasCompetitorMatch) continue;
+      matchedCount++;
+      if (marketPosition === 'gs_cheaper') gsCheaperCount++;
+      else if (marketPosition === 'gs_expensive') gsExpensiveCount++;
+      else if (marketPosition === 'price_matched') priceMatchedCount++;
+      else if (marketPosition === 'competitor_out_of_stock') competitorOosCount++;
+      if (Object.values(competitorMatches).some((m) => m.matched && m.isOnSale)) {
+        onSaleCount++;
+      }
+    }
+
+    const totalTracked = allProducts.length;
+    const notListedCount = Math.max(0, totalTracked - matchedCount);
 
     return res.status(200).json({
       success: true,
+      competitors: getConfiguredCompetitors(),
       summary: {
-        totalTracked: totalRetail,
+        totalTracked,
         matchedCount,
         notListedCount,
         gsCheaperCount,
@@ -194,8 +375,9 @@ exports.getCompetitorPriceSummary = async (req, res) => {
         priceMatchedCount,
         competitorOosCount,
         onSaleCount,
-        lastScrapedAt: latestScraped
-      }
+        lastScrapedAt: latestScraped,
+        byCompetitor,
+      },
     });
   } catch (error) {
     console.error('Error fetching competitor price summary:', error);
@@ -209,23 +391,27 @@ exports.getCompetitorPriceSummary = async (req, res) => {
 exports.getMonthlyPriceSummary = async (req, res) => {
   try {
     const currentMonth = new Date().toISOString().slice(0, 7);
-    const { month = currentMonth, search, page = 1, limit = 50 } = req.query;
+    const { month = currentMonth, competitor = 'all', search, page = 1, limit = 50 } = req.query;
 
     const query = { month, productId: { $ne: null } };
+    const selectedComp = resolveCompetitorFilter(competitor);
+    if (selectedComp) {
+      query.competitorName = selectedComp.name;
+    }
 
     if (search && search.trim()) {
       query.productName = { $regex: search.trim(), $options: 'i' };
     }
 
-    const pageNum = Math.max(parseInt(page) || 1, 1);
-    const limitNum = Math.min(Math.max(parseInt(limit) || 50, 1), 200);
+    const pageNum = Math.max(parseInt(page, 10) || 1, 1);
+    const limitNum = Math.min(Math.max(parseInt(limit, 10) || 50, 1), 200);
     const skip = (pageNum - 1) * limitNum;
 
     const [items, total, distinctMonths] = await Promise.all([
       CompetitorMonthlySummary.find(query)
         .populate({
           path: 'competitorTrackId',
-          select: 'sku currentPrice regularPrice salePrice imageUrl permalink isInStock'
+          select: 'competitor sku currentPrice regularPrice salePrice imageUrl permalink isInStock',
         })
         .populate('productId', 'name price image stock sku')
         .sort({ netMonthlyDriftZar: -1 })
@@ -233,7 +419,7 @@ exports.getMonthlyPriceSummary = async (req, res) => {
         .limit(limitNum)
         .lean(),
       CompetitorMonthlySummary.countDocuments(query),
-      CompetitorMonthlySummary.distinct('month')
+      CompetitorMonthlySummary.distinct('month'),
     ]);
 
     const availableMonths = (distinctMonths.length > 0 ? distinctMonths : [currentMonth]).sort().reverse();
@@ -246,7 +432,7 @@ exports.getMonthlyPriceSummary = async (req, res) => {
       page: pageNum,
       totalPages: Math.ceil(total / limitNum) || 1,
       availableMonths,
-      items
+      items,
     });
   } catch (error) {
     console.error('Error fetching monthly price summary:', error);
@@ -255,16 +441,21 @@ exports.getMonthlyPriceSummary = async (req, res) => {
 };
 
 /**
- * Manually trigger on-demand sync of Grand Store retail catalog against Norman Goodfellows
+ * Manually trigger on-demand sync of Grand Store retail catalog against selected or all competitors
  */
 exports.triggerManualSync = async (req, res) => {
   try {
-    const result = await ngfScraperService.syncGrandStoreRetailProducts();
+    const competitor = req.body?.competitor || req.query?.competitor || 'all';
+    const result = await ngfScraperService.syncGrandStoreRetailProducts({ competitor });
+
+    const label = Array.isArray(result.competitorsSynced) && result.competitorsSynced.length > 0
+      ? result.competitorsSynced.join(' + ')
+      : 'competitors';
 
     return res.status(200).json({
       success: true,
-      message: `Completed sync with Norman Goodfellows: ${result.totalRetailProducts} retail products scanned, ${result.matchedCount} matched on NGF, ${result.priceChangeCount} price changes detected.`,
-      result
+      message: `Completed sync with ${label}: ${result.totalRetailProducts} retail products scanned, ${result.matchedCount} matched, ${result.priceChangeCount} price changes detected.`,
+      result,
     });
   } catch (error) {
     console.error('Error triggering competitor sync:', error);
@@ -286,7 +477,6 @@ exports.manualMatchProduct = async (req, res) => {
     }
 
     if (!productId) {
-      // Unlink
       trackItem.matchedProduct = null;
       trackItem.matchedProductName = '';
       trackItem.matchConfidence = 'unmatched';
@@ -303,18 +493,10 @@ exports.manualMatchProduct = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Grand Store product not found' });
     }
 
-    const gsPrice = ngfScraperService.parsePrice(gsProduct.price);
+    const gsPrice = parsePrice(gsProduct.price);
     const variance = gsPrice - trackItem.currentPrice;
     const variancePct = trackItem.currentPrice > 0 ? (variance / trackItem.currentPrice) * 100 : 0;
-
-    let marketPosition = 'price_matched';
-    if (!trackItem.isInStock) {
-      marketPosition = 'competitor_out_of_stock';
-    } else if (variance < -2) {
-      marketPosition = 'gs_cheaper';
-    } else if (variance > 2) {
-      marketPosition = 'gs_expensive';
-    }
+    const marketPosition = computeMarketPosition(gsPrice, trackItem.currentPrice, trackItem.isInStock);
 
     trackItem.matchedProduct = gsProduct._id;
     trackItem.matchedProductName = gsProduct.name;
@@ -329,7 +511,7 @@ exports.manualMatchProduct = async (req, res) => {
     return res.status(200).json({
       success: true,
       message: `Successfully linked to "${gsProduct.name}"`,
-      item: trackItem
+      item: trackItem,
     });
   } catch (error) {
     console.error('Error linking product:', error);

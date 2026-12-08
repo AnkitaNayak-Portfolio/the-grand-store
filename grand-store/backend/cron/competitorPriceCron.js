@@ -12,10 +12,10 @@ function initCompetitorPriceCron() {
 
   // Run at 04:00 UTC (06:00 AM SAST) every day
   cronTask = cron.schedule('0 4 * * *', async () => {
-    console.log('[COMPETITOR CRON] Triggering scheduled daily retail catalog sync with Norman Goodfellows...');
+    console.log('[COMPETITOR CRON] Triggering scheduled daily retail catalog sync (NGF + Solly Kramer\'s)...');
     try {
       const result = await ngfScraperService.syncGrandStoreRetailProducts();
-      console.log(`[COMPETITOR CRON] Completed successfully: ${result.totalRetailProducts} retail products scanned, ${result.matchedCount} matched, ${result.priceChangeCount} price shifts detected.`);
+      console.log(`[COMPETITOR CRON] Completed successfully: ${result.totalRetailProducts} retail products scanned, ${result.matchedCount} competitor matches, ${result.priceChangeCount} price shifts detected.`);
     } catch (err) {
       console.error('[COMPETITOR CRON ERROR] Scheduled sync encountered an issue:', err.message);
     }

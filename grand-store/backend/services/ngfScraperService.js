@@ -4,6 +4,71 @@ const CompetitorMonthlySummary = require('../models/CompetitorMonthlySummary');
 const Product = require('../models/Product');
 
 /**
+ * Configured WooCommerce retail competitor benchmarks.
+ */
+const COMPETITORS = [
+  {
+    key: 'ngf',
+    name: 'Norman Goodfellows',
+    shortName: 'NGF',
+    domain: 'ngf.co.za',
+    baseUrl: 'https://www.ngf.co.za',
+    platform: 'woocommerce',
+  },
+  {
+    key: 'solly_kramers',
+    name: "Solly Kramer's Parkhurst",
+    shortName: "Solly Kramer's",
+    domain: 'skpondemand.co.za',
+    baseUrl: 'https://skpondemand.co.za',
+    platform: 'woocommerce',
+  },
+];
+
+/**
+ * Resolves a competitor query filter ('ngf', 'solly_kramers', full name, or domain)
+ * to its configuration object, or null when targeting all competitors.
+ */
+function resolveCompetitorFilter(input) {
+  if (!input) return null;
+  const norm = String(input).trim().toLowerCase();
+  if (!norm || norm === 'all') return null;
+  return (
+    COMPETITORS.find(
+      (c) =>
+        c.key === norm ||
+        c.name.toLowerCase() === norm ||
+        c.shortName.toLowerCase() === norm ||
+        c.domain.toLowerCase() === norm
+    ) || null
+  );
+}
+
+/**
+ * Returns public metadata for all configured competitors.
+ */
+function getConfiguredCompetitors() {
+  return COMPETITORS.map(({ key, name, shortName, domain, baseUrl }) => ({
+    key,
+    name,
+    shortName,
+    domain,
+    baseUrl,
+  }));
+}
+
+/**
+ * Computes standardized market position from Grand Store vs competitor price & stock.
+ */
+function computeMarketPosition(gsPrice, competitorPrice, isInStock) {
+  if (!isInStock) return 'competitor_out_of_stock';
+  const variance = Number(gsPrice || 0) - Number(competitorPrice || 0);
+  if (variance < -2) return 'gs_cheaper';
+  if (variance > 2) return 'gs_expensive';
+  return 'price_matched';
+}
+
+/**
  * Normalizes a product title into clean lowercase tokens for robust matching
  */
 function normalizeName(str) {
@@ -355,7 +420,7 @@ async function syncNgfCatalog(options = {}) {
         }
 
         // Check existing track record
-        const existing = await CompetitorPriceTrack.findOne({ externalId });
+        const existing = await CompetitorPriceTrack.findOne({ competitor: 'Norman Goodfellows', externalId });
 
         let isPriceShift = false;
         let previousPrice = currentPrice;
@@ -408,7 +473,7 @@ async function syncNgfCatalog(options = {}) {
         };
 
         const upserted = await CompetitorPriceTrack.findOneAndUpdate(
-          { externalId },
+          { competitor: 'Norman Goodfellows', externalId },
           {
             $set: updateDoc,
             $push: {
@@ -472,7 +537,7 @@ async function updateMonthlySummary(trackItem, monthKey, currentPrice, isInStock
         competitorTrackId: trackItem._id,
         productId: trackItem.matchedProduct || null,
         productName: trackItem.name,
-        competitorName: 'Norman Goodfellows',
+        competitorName: trackItem.competitor || 'Norman Goodfellows',
         month: monthKey,
         monthStartPrice: currentPrice,
         monthEndPrice: currentPrice,
@@ -534,104 +599,103 @@ async function updateMonthlySummary(trackItem, monthKey, currentPrice, isInStock
 }
 
 /**
- * Synchronizes all Grand Store Retail Products (from superadmin Retail Products catalog)
- * by directly querying Norman Goodfellows API for each product, matching, and storing live prices.
+ * Finds the best matching WooCommerce product on a single competitor storefront
+ * for a given Grand Store product.
  */
-async function syncGrandStoreRetailProducts(options = {}) {
+async function findBestWooMatchForProduct(p, gsTokens, comp) {
+  const words = gsTokens.words;
+  let bestMatch = null;
+  let bestScore = 0;
+
+  // 1. Direct Slug Match when product references this competitor domain
+  const rawUrl = p.sourceUrl || p.imageSourceUrl || '';
+  const escapedDomain = comp.domain.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const slugMatch = rawUrl.match(new RegExp(`${escapedDomain}\\/product\\/([^\\/?#]+)`, 'i'));
+  const directSlug = slugMatch ? slugMatch[1].trim() : null;
+
+  if (directSlug) {
+    try {
+      const slugUrl = `${comp.baseUrl}/wp-json/wc/store/v1/products?slug=${encodeURIComponent(directSlug)}`;
+      const res = await fetchJson(slugUrl);
+      if (Array.isArray(res.data) && res.data.length > 0) {
+        bestMatch = res.data[0];
+        bestScore = 1.0;
+      }
+    } catch (err) {
+      // ignore and fallback to search
+    }
+  }
+
+  // 2. Intelligent Multi-Tier Search (if no direct slug or slug changed)
+  if (!bestMatch) {
+    const queries = [];
+
+    if (gsTokens.numbers.length > 0 && words[0]) {
+      queries.push(`${words[0]} ${gsTokens.numbers[0]}`);
+    }
+    const grades = words.filter((w) => ['xo', 'vsop', 'vs', 'xxo', 'extra'].includes(w));
+    if (grades.length > 0) {
+      queries.push(`${words.slice(0, 2).join(' ')} ${grades[0]}`);
+    }
+
+    if (words.length >= 3) {
+      queries.push(words.slice(0, 3).join(' '));
+    }
+    if (words.length >= 2) {
+      queries.push(words.slice(0, 2).join(' '));
+    }
+
+    if (words[0] && words[0].length >= 3) {
+      queries.push(words[0]);
+    }
+
+    const uniqueQueries = Array.from(new Set(queries.filter((q) => q && q.length >= 3)));
+
+    for (const q of uniqueQueries) {
+      try {
+        const searchUrl = `${comp.baseUrl}/wp-json/wc/store/v1/products?search=${encodeURIComponent(q)}&per_page=8`;
+        const res = await fetchJson(searchUrl);
+        const candidates = res.data;
+
+        if (Array.isArray(candidates) && candidates.length > 0) {
+          for (const candidate of candidates) {
+            const compProductName = String(candidate.name || '').replace(/&amp;/g, '&').trim();
+            const score = calculateMatchScore(p.name, compProductName);
+
+            if (score >= 0.65 && score > bestScore) {
+              bestScore = score;
+              bestMatch = candidate;
+            }
+          }
+
+          if (bestMatch && bestScore >= 0.80) break;
+        }
+      } catch (err) {
+        // continue to next query tier
+      }
+    }
+  }
+
+  return { bestMatch, bestScore };
+}
+
+/**
+ * Syncs preloaded Grand Store retail products against a single configured competitor.
+ */
+async function syncSingleCompetitorProducts(gsProducts, comp, currentMonthKey) {
   const startTime = Date.now();
-  console.log('[Retail Price Intelligence] Starting sync for all Grand Store retail products...');
-
-  // 1. Fetch all Grand Store retail products (same query as superadmin Retail Products tab)
-  const gsProducts = await Product.find({ isCatalogDuplicate: { $ne: true } })
-    .select('name price id sku category brand stock image images sourceUrl imageSourceUrl slug')
-    .lean();
-
-  console.log(`[Retail Price Intelligence] Scanning ${gsProducts.length} Grand Store retail products against Norman Goodfellows...`);
-
   let matchedCount = 0;
   let priceChangeCount = 0;
-  const currentMonthKey = new Date().toISOString().slice(0, 7);
+
+  console.log(`[Retail Price Intelligence] Scanning ${gsProducts.length} retail products against ${comp.name} (${comp.domain})...`);
 
   for (let i = 0; i < gsProducts.length; i++) {
     const p = gsProducts[i];
     const gsPrice = parsePrice(p.price);
     const gsTokens = extractProductTokens(p.name);
-    const words = gsTokens.words;
 
     try {
-      let bestMatch = null;
-      let bestScore = 0;
-
-      // 1. Direct Slug Match (highest accuracy & fastest - 256+ products)
-      const rawUrl = p.sourceUrl || p.imageSourceUrl || '';
-      const slugMatch = rawUrl.match(/ngf\.co\.za\/product\/([^\/?#]+)/i);
-      const directSlug = slugMatch ? slugMatch[1].trim() : null;
-
-      if (directSlug) {
-        try {
-          const slugUrl = `https://www.ngf.co.za/wp-json/wc/store/v1/products?slug=${encodeURIComponent(directSlug)}`;
-          const res = await fetchJson(slugUrl);
-          if (Array.isArray(res.data) && res.data.length > 0) {
-            bestMatch = res.data[0];
-            bestScore = 1.0;
-          }
-        } catch (err) {
-          // ignore and fallback
-        }
-      }
-
-      // 2. Intelligent Multi-Tier Search (if no direct slug or slug changed)
-      if (!bestMatch) {
-        const queries = [];
-
-        // Tier 1: Brand + age number or special grade (e.g. "Aberlour 16", "remy martin xo", "bisquit vsop")
-        if (gsTokens.numbers.length > 0) {
-          queries.push(`${words[0]} ${gsTokens.numbers[0]}`);
-        }
-        const grades = words.filter(w => ['xo', 'vsop', 'vs', 'xxo', 'extra'].includes(w));
-        if (grades.length > 0) {
-          queries.push(`${words.slice(0, 2).join(' ')} ${grades[0]}`);
-        }
-
-        // Tier 2: First 2-3 natural title words (e.g. "Barons De Rothschild", "Perrier Jouet", "Laurent Perrier")
-        if (words.length >= 3) {
-          queries.push(words.slice(0, 3).join(' '));
-        }
-        if (words.length >= 2) {
-          queries.push(words.slice(0, 2).join(' '));
-        }
-
-        // Tier 3: First word (Brand fallback)
-        if (words[0] && words[0].length >= 3) {
-          queries.push(words[0]);
-        }
-
-        const uniqueQueries = Array.from(new Set(queries.filter(q => q && q.length >= 3)));
-
-        for (const q of uniqueQueries) {
-          try {
-            const searchUrl = `https://www.ngf.co.za/wp-json/wc/store/v1/products?search=${encodeURIComponent(q)}&per_page=8`;
-            const res = await fetchJson(searchUrl);
-            const candidates = res.data;
-
-            if (Array.isArray(candidates) && candidates.length > 0) {
-              for (const candidate of candidates) {
-                const ngfName = String(candidate.name || '').replace(/&amp;/g, '&').trim();
-                const score = calculateMatchScore(p.name, ngfName);
-
-                if (score >= 0.65 && score > bestScore) {
-                  bestScore = score;
-                  bestMatch = candidate;
-                }
-              }
-
-              if (bestMatch && bestScore >= 0.80) break; // High confidence match found
-            }
-          } catch (err) {
-            // continue to next query tier
-          }
-        }
-      }
+      const { bestMatch, bestScore } = await findBestWooMatchForProduct(p, gsTokens, comp);
 
       if (bestMatch) {
         matchedCount++;
@@ -647,32 +711,27 @@ async function syncGrandStoreRetailProducts(options = {}) {
 
         const varianceAmountZar = gsPrice - currentPrice;
         const variancePercent = currentPrice > 0 ? ((gsPrice - currentPrice) / currentPrice) * 100 : 0;
-
-        let marketPosition = 'price_matched';
-        if (!isInStock) {
-          marketPosition = 'competitor_out_of_stock';
-        } else if (varianceAmountZar < -2) {
-          marketPosition = 'gs_cheaper';
-        } else if (varianceAmountZar > 2) {
-          marketPosition = 'gs_expensive';
-        }
+        const marketPosition = computeMarketPosition(gsPrice, currentPrice, isInStock);
 
         const isDirectMatch = bestScore === 1.0;
-        const existing = await CompetitorPriceTrack.findOne({ externalId });
+        const existing = await CompetitorPriceTrack.findOne({ competitor: comp.name, externalId });
 
-        // If another product already claimed this externalId via an exact direct slug match,
-        // do not let a fuzzy search from this product steal it!
-        if (existing && existing.matchConfidence === 'exact_sku' && existing.matchedProduct && existing.matchedProduct.toString() !== p._id.toString() && !isDirectMatch) {
+        if (
+          existing &&
+          existing.matchConfidence === 'exact_sku' &&
+          existing.matchedProduct &&
+          existing.matchedProduct.toString() !== p._id.toString() &&
+          !isDirectMatch
+        ) {
           continue;
         }
 
-        // Clear any old, stale linkage where this Grand Store product was linked to a different externalId
+        // Clear any stale linkage for this Grand Store product within THIS competitor only
         await CompetitorPriceTrack.updateMany(
-          { matchedProduct: p._id, externalId: { $ne: externalId } },
+          { competitor: comp.name, matchedProduct: p._id, externalId: { $ne: externalId } },
           { $set: { matchedProduct: null, matchConfidence: 'unmatched', marketPosition: 'unmatched' } }
         );
 
-        let isPriceShift = false;
         let previousPrice = currentPrice;
         let lastPriceChangeAmount = 0;
         let lastPriceChangePercent = 0;
@@ -680,7 +739,6 @@ async function syncGrandStoreRetailProducts(options = {}) {
 
         if (existing) {
           if (existing.currentPrice !== currentPrice && existing.currentPrice > 0) {
-            isPriceShift = true;
             priceChangeCount++;
             previousPrice = existing.currentPrice;
             lastPriceChangeAmount = currentPrice - existing.currentPrice;
@@ -694,7 +752,7 @@ async function syncGrandStoreRetailProducts(options = {}) {
         }
 
         const updateDoc = {
-          competitor: 'Norman Goodfellows',
+          competitor: comp.name,
           externalId,
           sku,
           name: rawName,
@@ -718,11 +776,11 @@ async function syncGrandStoreRetailProducts(options = {}) {
           varianceAmountZar: Math.round(varianceAmountZar * 100) / 100,
           variancePercent: Math.round(variancePercent * 10) / 10,
           marketPosition,
-          lastScrapedAt: new Date()
+          lastScrapedAt: new Date(),
         };
 
         const savedItem = await CompetitorPriceTrack.findOneAndUpdate(
-          { externalId },
+          { competitor: comp.name, externalId },
           {
             $set: updateDoc,
             $push: {
@@ -732,11 +790,11 @@ async function syncGrandStoreRetailProducts(options = {}) {
                   regularPrice,
                   salePrice,
                   isInStock,
-                  recordedAt: new Date()
+                  recordedAt: new Date(),
                 }],
-                $slice: -90
-              }
-            }
+                $slice: -90,
+              },
+            },
           },
           { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
         );
@@ -744,33 +802,84 @@ async function syncGrandStoreRetailProducts(options = {}) {
         await updateMonthlySummary(savedItem, currentMonthKey, currentPrice, isInStock, gsPrice);
       }
     } catch (err) {
-      console.warn(`[Retail Price Intelligence] Search error for "${p.name}":`, err.message);
+      console.warn(`[Retail Price Intelligence] ${comp.shortName} search error for "${p.name}":`, err.message);
     }
 
     if ((i + 1) % 25 === 0 || i === gsProducts.length - 1) {
-      console.log(`[Retail Price Intelligence] Progress: ${i + 1}/${gsProducts.length} scanned | ${matchedCount} matched so far...`);
+      console.log(`[Retail Price Intelligence] ${comp.shortName} progress: ${i + 1}/${gsProducts.length} scanned | ${matchedCount} matched`);
     }
 
-    // Friendly 100ms delay between requests
-    await new Promise(r => setTimeout(r, 100));
+    await new Promise((r) => setTimeout(r, 100));
   }
 
   const durationMs = Date.now() - startTime;
-  console.log(`[Retail Price Intelligence] Finished: ${gsProducts.length} retail products scanned, ${matchedCount} matched on NGF in ${durationMs}ms`);
-
   return {
-    success: true,
+    competitorKey: comp.key,
+    competitorName: comp.name,
+    shortName: comp.shortName,
     totalRetailProducts: gsProducts.length,
     matchedCount,
     priceChangeCount,
     durationMs,
-    month: currentMonthKey
+  };
+}
+
+/**
+ * Synchronizes all Grand Store Retail Products against selected or all configured competitors.
+ */
+async function syncGrandStoreRetailProducts(options = {}) {
+  const startTime = Date.now();
+  const currentMonthKey = new Date().toISOString().slice(0, 7);
+
+  if (typeof CompetitorPriceTrack.ensureMultiCompetitorIndexes === 'function') {
+    await CompetitorPriceTrack.ensureMultiCompetitorIndexes();
+  }
+
+  const targetComp = resolveCompetitorFilter(options.competitor);
+  const competitorsToSync = targetComp ? [targetComp] : COMPETITORS;
+
+  const gsProducts = await Product.find({ isCatalogDuplicate: { $ne: true } })
+    .select('name price id sku category brand stock image images sourceUrl imageSourceUrl slug')
+    .lean();
+
+  const resultsByCompetitor = [];
+  let totalMatchedCount = 0;
+  let totalPriceChangeCount = 0;
+
+  for (const comp of competitorsToSync) {
+    const compRes = await syncSingleCompetitorProducts(gsProducts, comp, currentMonthKey);
+    resultsByCompetitor.push(compRes);
+    totalMatchedCount += compRes.matchedCount;
+    totalPriceChangeCount += compRes.priceChangeCount;
+  }
+
+  const durationMs = Date.now() - startTime;
+  console.log(
+    `[Retail Price Intelligence] Sync complete (${competitorsToSync.map((c) => c.shortName).join(' + ')}): ` +
+    `${gsProducts.length} retail products scanned, ${totalMatchedCount} total competitor matches in ${durationMs}ms`
+  );
+
+  return {
+    success: true,
+    totalRetailProducts: gsProducts.length,
+    matchedCount: totalMatchedCount,
+    priceChangeCount: totalPriceChangeCount,
+    resultsByCompetitor,
+    competitorsSynced: competitorsToSync.map((c) => c.name),
+    durationMs,
+    month: currentMonthKey,
   };
 }
 
 module.exports = {
+  COMPETITORS,
+  resolveCompetitorFilter,
+  getConfiguredCompetitors,
+  computeMarketPosition,
   syncNgfCatalog,
   syncGrandStoreRetailProducts,
+  findBestWooMatchForProduct,
+  syncSingleCompetitorProducts,
   normalizeName,
   parsePrice,
   extractProductTokens,
