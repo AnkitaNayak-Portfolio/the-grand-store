@@ -244,7 +244,7 @@ export default function OnboardingWizard() {
   const lastCheckedEmailRef = useRef('');
   
   // State for each step
-  const [accountInfo, setAccountInfo] = useState({ name: '', email: '', password: '' });
+  const [accountInfo, setAccountInfo] = useState({ name: '', email: '', phone: '', password: '' });
   const [sellingCapabilities, setSellingCapabilities] = useState('both');
   const [businessInfo, setBusinessInfo] = useState({ legalName: '', tradingName: '', registrationNumber: '', businessType: '', address: '' });
   const [kycInfo, setKycInfo] = useState({ directorName: '', idNumber: '', contactNumber: '', idDocumentUrl: '' });
@@ -276,6 +276,7 @@ export default function OnboardingWizard() {
       setAccountInfo((prev) => ({
         name: prev.name || user.name || '',
         email: user.email || prev.email || '',
+        phone: prev.phone || user.phone || user.phoneNumber || '',
         password: '',
       }));
     }
@@ -319,7 +320,12 @@ export default function OnboardingWizard() {
               if (data.vendorType === 'local' || data.vendorType === 'international') setVendorMode(data.vendorType);
               if (data.sellingCapabilities) setSellingCapabilities(data.sellingCapabilities);
               if (data.businessInfo) setBusinessInfo(data.businessInfo);
-              if (data.kycInfo) setKycInfo(data.kycInfo);
+              if (data.kycInfo) {
+                setKycInfo(data.kycInfo);
+                if (data.kycInfo.contactNumber) {
+                  setAccountInfo((prev) => ({ ...prev, phone: prev.phone || data.kycInfo.contactNumber }));
+                }
+              }
               if (data.taxInfo) setTaxInfo(data.taxInfo);
               if (data.licenceInfo) setLicenceInfo(data.licenceInfo);
               if (data.customsInfo) setCustomsInfo(data.customsInfo);
@@ -432,7 +438,7 @@ export default function OnboardingWizard() {
     if (isLocal) {
       switch (stepId) {
         case 1:
-          if (!accountInfo.name?.trim() || !accountInfo.email?.trim()) return false;
+          if (!accountInfo.name?.trim() || !accountInfo.email?.trim() || !accountInfo.phone?.trim()) return false;
           if (!user && !accountInfo.password) return false;
           if (!isStep1VerifiedOrNew()) return false;
           return true;
@@ -462,7 +468,7 @@ export default function OnboardingWizard() {
     } else {
       switch (stepId) {
         case 1:
-          if (!accountInfo.name?.trim() || !accountInfo.email?.trim()) return false;
+          if (!accountInfo.name?.trim() || !accountInfo.email?.trim() || !accountInfo.phone?.trim()) return false;
           if (!user && !accountInfo.password) return false;
           if (!isStep1VerifiedOrNew()) return false;
           return true;
@@ -517,12 +523,21 @@ export default function OnboardingWizard() {
     setAccountInfo({
       name: authData.name || accountInfo.name,
       email: authData.email || accountInfo.email.trim().toLowerCase(),
+      phone: accountInfo.phone || authData.phone || authData.phoneNumber || '',
       password: '',
     });
     setAccountNotice(null);
     setSubmitError('');
     resetVerificationUi();
     setPendingReturnStep(null);
+
+    const resolvedPhone = accountInfo.phone?.trim() || authData.phone || authData.phoneNumber || '';
+    const syncedKyc = resolvedPhone && !kycInfo.contactNumber
+      ? { ...kycInfo, contactNumber: resolvedPhone }
+      : kycInfo;
+    if (syncedKyc !== kycInfo) {
+      setKycInfo(syncedKyc);
+    }
 
     const dataToSave = {
       currentStep: targetStep,
@@ -532,9 +547,10 @@ export default function OnboardingWizard() {
       accountInfo: {
         name: authData.name || accountInfo.name,
         email: authData.email || accountInfo.email.trim().toLowerCase(),
+        phone: resolvedPhone,
         password: '',
       },
-      businessInfo, kycInfo, taxInfo, licenceInfo, customsInfo, bankingInfo, productCategories, deliveryInfo, agreements,
+      businessInfo, kycInfo: syncedKyc, taxInfo, licenceInfo, customsInfo, bankingInfo, productCategories, deliveryInfo, agreements,
       credentialsInfo, marketInfo, logisticsInfo, storyInfo,
     };
     localStorage.setItem('vendor-onboarding-draft', JSON.stringify(dataToSave));
@@ -680,13 +696,13 @@ export default function OnboardingWizard() {
     lastCheckedEmailRef.current = '';
     setAccountNotice(null);
     resetVerificationUi();
-    setAccountInfo((prev) => ({ ...prev, email: '', password: '' }));
+    setAccountInfo((prev) => ({ ...prev, email: '', phone: '', password: '' }));
   };
 
   const handleNext = async () => {
     if (currentStep === 1) {
-      if (!accountInfo.name?.trim() || !accountInfo.email?.trim()) {
-        alert('Please enter your contact name and email address before continuing.');
+      if (!accountInfo.name?.trim() || !accountInfo.email?.trim() || !accountInfo.phone?.trim()) {
+        alert('Please enter your contact name, email address, and phone number before continuing.');
         return;
       }
 
@@ -707,10 +723,18 @@ export default function OnboardingWizard() {
         alert('Please create a password for your vendor account before continuing.');
         return;
       }
+
+      if (accountInfo.phone?.trim() && !kycInfo.contactNumber?.trim()) {
+        setKycInfo((prev) => ({ ...prev, contactNumber: accountInfo.phone.trim() }));
+      }
     } else if (!isStepComplete(currentStep)) {
       alert('Please fill in all required fields before continuing.');
       return;
     }
+
+    const syncedKyc = currentStep === 1 && accountInfo.phone?.trim() && !kycInfo.contactNumber?.trim()
+      ? { ...kycInfo, contactNumber: accountInfo.phone.trim() }
+      : kycInfo;
 
     const nextStep = currentStep + 1;
     const dataToSave = {
@@ -718,7 +742,7 @@ export default function OnboardingWizard() {
       userId: user?._id,
       vendorMode,
       sellingCapabilities,
-      accountInfo, businessInfo, kycInfo, taxInfo, licenceInfo, customsInfo, bankingInfo, productCategories, deliveryInfo, agreements,
+      accountInfo, businessInfo, kycInfo: syncedKyc, taxInfo, licenceInfo, customsInfo, bankingInfo, productCategories, deliveryInfo, agreements,
       credentialsInfo, marketInfo, logisticsInfo, storyInfo,
     };
     localStorage.setItem('vendor-onboarding-draft', JSON.stringify(dataToSave));
@@ -910,6 +934,7 @@ export default function OnboardingWizard() {
                 )}
 
                 <InputField label="Contact Name" value={accountInfo.name} onChange={e => setAccountInfo({...accountInfo, name: e.target.value})} placeholder="Your full name" />
+                <InputField label="Phone Number" type="tel" value={accountInfo.phone} onChange={e => setAccountInfo({...accountInfo, phone: e.target.value})} placeholder="e.g. +27 82 000 0000" />
                 <InputField
                   label="Email Address"
                   type="email"
