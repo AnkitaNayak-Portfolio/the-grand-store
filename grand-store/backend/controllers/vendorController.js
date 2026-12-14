@@ -29,6 +29,7 @@ const buildVendorAuthPayload = (user) => ({
   _id: user._id,
   name: user.name,
   email: user.email,
+  phone: user.phone || user.phoneNumber || '',
   role: user.role,
   token: generateToken(user._id),
 });
@@ -85,6 +86,47 @@ const getBusinessDisplayName = (vendor, user) =>
   user?.name ||
   'Vendor Partner';
 
+const getVendorPhoneNumber = (vendor, user) =>
+  String(
+    vendor?.kycInfo?.contactNumber ||
+    user?.phone ||
+    user?.phoneNumber ||
+    ''
+  ).trim();
+
+const getVendorContactName = (vendor, user, fallback = 'Vendor Partner') =>
+  String(
+    user?.name ||
+    vendor?.kycInfo?.directorName ||
+    fallback
+  ).trim();
+
+const buildVendorSummaryTableHtml = ({ vendorName, businessName, email, phone, vendorTypeLabel, categories }) => {
+  const rows = [
+    ['Vendor Name', vendorName || '-'],
+    ['Business / Trading Name', businessName || '-'],
+    ['Email Address', email || '-'],
+    ['Phone Number', phone || 'Not provided'],
+    ...(vendorTypeLabel ? [['Application Path', vendorTypeLabel]] : []),
+    ...(categories ? [['Categories', categories]] : []),
+  ];
+
+  const rowsHtml = rows.map(([label, val], idx) => {
+    const borderBottom = idx < rows.length - 1 ? 'border-bottom: 1px solid #ece7dc;' : '';
+    return `
+      <tr>
+        <td style="padding: 10px 14px; color: #78716c; font-size: 13px; width: 38%; ${borderBottom}">${escapeHtml(label)}</td>
+        <td style="padding: 10px 14px; color: #1c1917; font-size: 13px; font-weight: 600; text-align: right; ${borderBottom}">${escapeHtml(val)}</td>
+      </tr>`;
+  }).join('');
+
+  return `
+    <table role="presentation" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse; background-color: #faf8f5; border: 1px solid #e7e0d4; margin: 16px 0 20px 0;">
+      ${rowsHtml}
+    </table>
+  `;
+};
+
 const getFrontendBaseUrl = () => process.env.FRONTEND_URL || 'http://localhost:5173';
 
 /** Sends a vendor-channel email safely without throwing on SMTP errors. */
@@ -107,16 +149,34 @@ const safeSendVendorEmail = async ({ to, subject, heading, bodyHtml }) => {
 /** Notifies both the applicant vendor and admins when a vendor application is submitted. */
 const notifyVendorApplicationSubmitted = async ({ user, vendor }) => {
   const businessName = getBusinessDisplayName(vendor, user);
-  const applicantName = user?.name || businessName;
+  const applicantName = getVendorContactName(vendor, user, businessName);
+  const vendorPhone = getVendorPhoneNumber(vendor, user);
+  const vendorEmail = user?.email || '-';
   const vendorTypeLabel = vendor?.vendorType === 'international' ? 'International Exporter' : 'Local South Africa';
+  const categoriesLabel = (vendor?.productCategories || []).join(', ') || 'None specified';
   const adminPortalUrl = `${getFrontendBaseUrl()}/admin/vendors/${vendor._id}`;
+  const adminSummaryTable = buildVendorSummaryTableHtml({
+    vendorName: applicantName,
+    businessName,
+    email: vendorEmail,
+    phone: vendorPhone,
+    vendorTypeLabel,
+    categories: categoriesLabel,
+  });
+  const vendorSummaryTable = buildVendorSummaryTableHtml({
+    vendorName: applicantName,
+    businessName,
+    email: vendorEmail,
+    phone: vendorPhone,
+    vendorTypeLabel,
+  });
 
   await Promise.all([
     createInAppNotification({
       recipient: null,
       recipientType: 'admin',
       title: 'New Vendor Application Submitted',
-      message: `${businessName} (${user?.email || 'No email'}) submitted a ${vendorTypeLabel} vendor application.`,
+      message: `${applicantName} (${businessName}${vendorPhone ? ` · ${vendorPhone}` : ''}) submitted a ${vendorTypeLabel} vendor application.`,
       type: 'system',
       link: `/admin/vendors/${vendor._id}`,
       metadata: { vendorId: vendor._id, vendorType: vendor?.vendorType || 'local' },
@@ -136,11 +196,8 @@ const notifyVendorApplicationSubmitted = async ({ user, vendor }) => {
       heading: 'New Vendor Application Received',
       bodyHtml: `
         <p>A new vendor partner has completed and submitted their onboarding application.</p>
-        <p><strong>Trading / Business Name:</strong> ${escapeHtml(businessName)}<br/>
-        <strong>Primary Contact:</strong> ${escapeHtml(applicantName)} (${escapeHtml(user?.email || '-')})<br/>
-        <strong>Application Path:</strong> ${escapeHtml(vendorTypeLabel)}<br/>
-        <strong>Categories:</strong> ${escapeHtml((vendor?.productCategories || []).join(', ') || 'None specified')}</p>
-        <p><a href="${escapeHtml(adminPortalUrl)}" style="display:inline-block;padding:10px 18px;background:#111;color:#fff;text-decoration:none;border-radius:4px;">Review Vendor Application</a></p>
+        ${adminSummaryTable}
+        <p><a href="${escapeHtml(adminPortalUrl)}" style="display:inline-block;padding:10px 18px;background:#1c1917;color:#ffffff;text-decoration:none;border-radius:4px;font-size:13px;font-weight:600;">Review Vendor Application</a></p>
       `,
     }),
     safeSendVendorEmail({
@@ -149,7 +206,8 @@ const notifyVendorApplicationSubmitted = async ({ user, vendor }) => {
       heading: 'Application Submitted Successfully',
       bodyHtml: `
         <p>Dear ${escapeHtml(applicantName)},</p>
-        <p>Thank you for applying to become a partner on The Grand Store for <strong>${escapeHtml(businessName)}</strong>.</p>
+        <p>Thank you for applying to become a partner on The Grand Store for <strong>${escapeHtml(businessName)}</strong>. A summary of your submitted contact details is below:</p>
+        ${vendorSummaryTable}
         <p>Our compliance team will review your submitted documentation and notify you by email once your application is approved, together with your onboarding activation instructions.</p>
       `,
     }),
@@ -448,6 +506,7 @@ exports.registerFullVendor = async (req, res) => {
       }
 
       const cleanEmail = normalizeEmail(accountInfo.email);
+      const cleanPhone = String(accountInfo.phone || kycInfo?.contactNumber || '').trim();
       user = await findUserByEmailCaseInsensitive(User, cleanEmail);
 
       if (!user) {
@@ -460,6 +519,8 @@ exports.registerFullVendor = async (req, res) => {
         user = await User.create({
           name: String(accountInfo.name || '').trim() || cleanEmail.split('@')[0],
           email: cleanEmail,
+          phone: cleanPhone,
+          phoneNumber: cleanPhone,
           password: hashedPassword,
           role: 'vendor_pending',
           isEmailVerified: true
@@ -499,6 +560,10 @@ exports.registerFullVendor = async (req, res) => {
         if (accountInfo.name && (!user.name || user.name === 'Valued Patron')) {
           user.name = String(accountInfo.name).trim();
         }
+        if (cleanPhone) {
+          user.phone = cleanPhone;
+          user.phoneNumber = cleanPhone;
+        }
         user.role = 'vendor_pending';
         user.isEmailVerified = true;
         await user.save();
@@ -508,10 +573,25 @@ exports.registerFullVendor = async (req, res) => {
       if (conflict) {
         return res.status(conflict.status).json({ code: conflict.code, message: conflict.message });
       }
+      const cleanPhone = String(accountInfo?.phone || kycInfo?.contactNumber || '').trim();
+      if (accountInfo?.name && (!user.name || user.name === 'Valued Patron')) {
+        user.name = String(accountInfo.name).trim();
+      }
+      if (cleanPhone) {
+        user.phone = cleanPhone;
+        user.phoneNumber = cleanPhone;
+      }
       user.role = 'vendor_pending';
       user.isEmailVerified = true;
       await user.save();
     }
+
+    // Ensure local KYC contact number is retained even when collected at Step 1
+    const submittedPhone = String(accountInfo?.phone || kycInfo?.contactNumber || user?.phone || user?.phoneNumber || '').trim();
+    const normalizedKycInfo = {
+      ...(kycInfo || {}),
+      ...(submittedPhone && !kycInfo?.contactNumber ? { contactNumber: submittedPhone } : {}),
+    };
 
     // Determine selling capability
     const resolvedCapabilities = sellingCapabilities || (vendorType === 'international' ? 'international' : 'domestic');
@@ -540,7 +620,7 @@ exports.registerFullVendor = async (req, res) => {
         vendor.logisticsInfo = logisticsInfo || {};
         vendor.storyInfo = storyInfo || {};
       } else {
-        vendor.kycInfo = kycInfo || {};
+        vendor.kycInfo = normalizedKycInfo;
         vendor.taxInfo = taxInfo || {};
         vendor.licenceInfo = licenceInfo || {};
         vendor.customsInfo = customsInfo || {};
@@ -574,7 +654,7 @@ exports.registerFullVendor = async (req, res) => {
         vendorData.logisticsInfo = logisticsInfo || {};
         vendorData.storyInfo = storyInfo || {};
       } else {
-        vendorData.kycInfo = kycInfo || {};
+        vendorData.kycInfo = normalizedKycInfo;
         vendorData.taxInfo = taxInfo || {};
         vendorData.licenceInfo = licenceInfo || {};
         vendorData.customsInfo = customsInfo || {};
@@ -974,8 +1054,16 @@ exports.submitProof = async (req, res) => {
       getVendorPlatformConfig(),
     ]);
     const businessName = getBusinessDisplayName(vendor, user);
+    const contactName = getVendorContactName(vendor, user, businessName);
+    const contactPhone = getVendorPhoneNumber(vendor, user);
     const expectedFee = resolveExpectedRegistrationFee(vendor, platformConfig);
     const adminPortalUrl = `${getFrontendBaseUrl()}/admin/vendors/${vendor._id}`;
+    const proofSummaryTable = buildVendorSummaryTableHtml({
+      vendorName: contactName,
+      businessName,
+      email: user?.email || req.user?.email || '-',
+      phone: contactPhone,
+    });
 
     await Promise.all([
       createInAppNotification({
@@ -1000,9 +1088,10 @@ exports.submitProof = async (req, res) => {
         subject: `Vendor EFT Proof Uploaded: ${businessName}`,
         heading: 'Registration EFT Proof Ready for Verification',
         bodyHtml: `
-          <p><strong>${escapeHtml(businessName)}</strong> (${escapeHtml(user?.email || req.user?.email || '-')}) has uploaded a proof of payment for their vendor registration fee (expected <strong>R ${escapeHtml(expectedFee.toFixed(2))}</strong>).</p>
+          <p><strong>${escapeHtml(businessName)}</strong> uploaded a proof of payment for their vendor registration fee (expected <strong>R ${escapeHtml(expectedFee.toFixed(2))}</strong>).</p>
+          ${proofSummaryTable}
           <p><a href="${escapeHtml(proofUrl)}" target="_blank" rel="noopener noreferrer">Open Uploaded Proof Document</a></p>
-          <p><a href="${escapeHtml(adminPortalUrl)}" style="display:inline-block;padding:10px 18px;background:#111;color:#fff;text-decoration:none;border-radius:4px;">Verify Payment in Admin Portal</a></p>
+          <p><a href="${escapeHtml(adminPortalUrl)}" style="display:inline-block;padding:10px 18px;background:#1c1917;color:#ffffff;text-decoration:none;border-radius:4px;font-size:13px;font-weight:600;">Verify Payment in Admin Portal</a></p>
         `,
       }),
     ]);

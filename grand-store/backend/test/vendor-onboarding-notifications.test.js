@@ -152,13 +152,15 @@ test('registerFullVendor notifies both admin and vendor by email and in-app noti
   const createdUserId = new mongoose.Types.ObjectId();
   const notificationsCreated = [];
 
-  User.findOne = async () => null;
-  User.create = async (payload) => ({
-    _id: createdUserId,
-    name: payload.name,
-    email: payload.email,
-    role: payload.role,
-  });
+    User.findOne = async () => null;
+    User.create = async (payload) => ({
+      _id: createdUserId,
+      name: payload.name,
+      email: payload.email,
+      phone: payload.phone,
+      phoneNumber: payload.phoneNumber,
+      role: payload.role,
+    });
   User.find = () => ({
     select() { return this; },
     lean: async () => [{ _id: 'adm_1' }],
@@ -182,7 +184,7 @@ test('registerFullVendor notifies both admin and vendor by email and in-app noti
       headers: {},
       body: {
         vendorType: 'local',
-        accountInfo: { name: 'Claire Beaumont', email: 'claire@beaumontwine.co.za', password: 'StrongPassword1!' },
+        accountInfo: { name: 'Claire Beaumont', email: 'claire@beaumontwine.co.za', phone: '+27 82 555 0199', password: 'StrongPassword1!' },
         businessInfo: { tradingName: 'Beaumont Cellars', legalName: 'Beaumont Cellars (Pty) Ltd' },
         productCategories: ['Wine'],
         agreements: { termsAccepted: true, informationAccurate: true },
@@ -203,8 +205,12 @@ test('registerFullVendor notifies both admin and vendor by email and in-app noti
     assert.equal(adminNotif.link, `/admin/vendors/${createdVendorId}`);
 
     assert.equal(sentEmails.length, 2);
-    assert.ok(sentEmails.some((e) => e.to === 'admin-alerts@grandstoreglobal.com' && e.subject.includes('Beaumont Cellars')));
-    assert.ok(sentEmails.some((e) => e.to === 'claire@beaumontwine.co.za' && e.subject.includes('Application Received')));
+    const adminAppEmail = sentEmails.find((e) => e.to === 'admin-alerts@grandstoreglobal.com' && e.subject.includes('Beaumont Cellars'));
+    const vendorAppEmail = sentEmails.find((e) => e.to === 'claire@beaumontwine.co.za' && e.subject.includes('Application Received'));
+    assert.ok(adminAppEmail, 'Expected admin onboarding email');
+    assert.ok(vendorAppEmail, 'Expected vendor confirmation email');
+    assert.ok(adminAppEmail.html.includes('Claire Beaumont') && adminAppEmail.html.includes('+27 82 555 0199'), 'Admin email should show vendor name and phone');
+    assert.ok(vendorAppEmail.html.includes('Claire Beaumont') && vendorAppEmail.html.includes('+27 82 555 0199'), 'Vendor email should show vendor name and phone');
 
     // Verify SMTP outage does not break submission
     resetSentEmails();
@@ -634,6 +640,21 @@ test('vendor account verification supports legacy MD5 upgrade, passwordless safe
     );
     assert.equal(resStaffSubmit.statusCode, 403);
     assert.equal(resStaffSubmit.body.code, 'STAFF_ACCOUNT');
+
+    // 6. Payment failed template renders in simple classic light theme
+    const { paymentFailedEmailTemplate } = require('../utils/emailTemplates');
+    const failedHtml = paymentFailedEmailTemplate({
+      customerName: 'Alex Vance',
+      reference: 'GS-2026-001',
+      itemName: 'Cape Winelands Gala Dinner',
+      amount: 6000,
+      retryUrl: 'https://grandstoreglobal.com/checkout',
+      reason: 'Transaction cancelled prior to completion.',
+    });
+    assert.ok(failedHtml.includes('background-color: #ffffff'));
+    assert.ok(failedHtml.includes('Payment Not Completed'));
+    assert.ok(failedHtml.includes('No Funds Have Been Debited'));
+    assert.ok(!failedHtml.includes('#1a1212') && !failedHtml.includes('#111111') && !failedHtml.includes('rgba(255, 255, 255'));
   } finally {
     User.findOne = origUserFindOne;
     Vendor.findOne = origVendorFindOne;

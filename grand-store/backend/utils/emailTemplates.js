@@ -23,8 +23,8 @@ const generateEmailTemplate = (title, content, options = {}) => {
   const footerBorder = isLight ? '#e7e0d4' : '#222';
   const footerText = isLight ? '#78716c' : '#888';
   const goldAccent = isLight ? '#8c6823' : BRAND_COLOR_GOLD;
-  const sigCardBg = isLight ? '#faf8f5' : 'rgba(255, 255, 255, 0.03)';
-  const sigCardBorder = isLight ? '#e8e2d8' : 'rgba(201, 163, 91, 0.15)';
+  const sigCardBg = isLight ? '#faf8f5' : '#14120f';
+  const sigCardBorder = isLight ? '#e8e2d8' : '#3a3022';
   const sigTitle = isLight ? '#1c1917' : '#eee8dd';
   const sigText = isLight ? '#57534e' : '#a39c91';
   const sigLink = isLight ? '#8c6823' : BRAND_COLOR_GOLD;
@@ -165,21 +165,20 @@ const generateEmailTemplate = (title, content, options = {}) => {
     }
   </style>
 </head>
-<body>
-  <div class="email-container">
+<body style="margin: 0; padding: 0; width: 100%; background-color: ${bodyBg}; color: ${bodyText}; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;">
+  <div class="email-container" style="width: 100%; max-width: 600px; margin: 0 auto; background-color: ${containerBg}; border: 1px solid ${containerBorder}; ${containerShadow}">
     ${emailLogoHeader()}
-    <div class="content">
+    <div class="content" style="padding: 32px 26px; line-height: 1.6; font-size: 14px; color: ${contentColor}; background-color: ${containerBg};">
       ${content}
-      <br><br>
-      <div style="margin-top: 24px; padding-top: 18px; border-top: 1px solid ${isLight ? '#e7e0d4' : 'rgba(201, 163, 91, 0.25)'}; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
+      <div style="margin-top: 28px; padding-top: 20px; border-top: 1px solid ${isLight ? '#e7e0d4' : '#3a3022'}; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
         <p style="margin: 0 0 4px 0; font-size: 13px; color: ${isLight ? '#78716c' : '#a39c91'};">Best Regards,</p>
-        <p style="margin: 0 0 10px 0; font-size: 15px; font-weight: 700; color: ${goldAccent}; letter-spacing: 0.5px;">THE GRAND STORE CONCIERGE</p>
-        <div style="background-color: ${sigCardBg}; border: 1px solid ${sigCardBorder}; border-radius: 8px; padding: 14px 16px; margin-top: 8px;">
+        <p style="margin: 0 0 12px 0; font-size: 14px; font-weight: 700; color: ${goldAccent}; letter-spacing: 0.5px;">THE GRAND STORE CONCIERGE</p>
+        <div style="background-color: ${sigCardBg}; border: 1px solid ${sigCardBorder}; border-radius: 6px; padding: 14px 16px;">
           <p style="margin: 0 0 4px 0; font-size: 12.5px; font-weight: 700; color: ${sigTitle};">NIVARP INTERNATIONAL PTY LTD</p>
           <p style="margin: 0 0 4px 0; font-size: 11.5px; color: ${sigText}; line-height: 1.45;">
             Reg No: 2015/268820/07 &bull; VAT No: 4040275077
           </p>
-          <p style="margin: 0 0 4px 0; font-size: 11.5px; color: ${sigText}; line-height: 1.45;">
+          <p style="margin: 0 0 6px 0; font-size: 11.5px; color: ${sigText}; line-height: 1.45;">
             Registered Office: 1st Floor, Block E, The Pivot, Montecasino, Fourways, 2191, South Africa
           </p>
           <p style="margin: 0; font-size: 11.5px; color: ${sigLink};">
@@ -190,9 +189,9 @@ const generateEmailTemplate = (title, content, options = {}) => {
         </div>
       </div>
     </div>
-    <div class="footer">
-      <p>&copy; ${new Date().getFullYear()} The Grand Store (NIVARP INTERNATIONAL PTY LTD). All rights reserved.</p>
-      <p>If you have any questions, please contact our concierge team at <a href="mailto:concierge@grandstoreglobal.com" style="color: ${sigLink}; text-decoration: none; font-weight: 600;">concierge@grandstoreglobal.com</a> or call <a href="tel:+27824967256" style="color: ${sigLink}; text-decoration: none; font-weight: 600;">+27 82 496 7256</a>.</p>
+    <div class="footer" style="padding: 22px 26px; text-align: center; background-color: ${footerBg}; border-top: 1px solid ${footerBorder}; font-size: 12px; color: ${footerText}; letter-spacing: 0.3px;">
+      <p style="margin: 0 0 6px 0; color: ${footerText};">&copy; ${new Date().getFullYear()} The Grand Store (NIVARP INTERNATIONAL PTY LTD). All rights reserved.</p>
+      <p style="margin: 0; color: ${footerText};">If you have any questions, please contact our concierge team at <a href="mailto:concierge@grandstoreglobal.com" style="color: ${sigLink}; text-decoration: none; font-weight: 600;">concierge@grandstoreglobal.com</a> or call <a href="tel:+27824967256" style="color: ${sigLink}; text-decoration: none; font-weight: 600;">+27 82 496 7256</a>.</p>
     </div>
   </div>
 </body>
@@ -1802,72 +1801,60 @@ const vendorMaintenanceFeePaidTemplate = ({
 
 const paymentFailedEmailTemplate = ({ customerName, reference, itemName, amount, retryUrl, reason }) => {
   const content = `
-    <div style="text-align: center; margin-bottom: 25px;">
-      <div style="display: inline-block; padding: 5px 16px; border: 1px solid #c9a35b; border-radius: 20px; background-color: #12100d; color: #f5d77f; font-size: 10px; font-weight: bold; letter-spacing: 2px; text-transform: uppercase; margin-bottom: 12px;">
-        ✦ PAYMENT NOTICE • THE GRAND STORE ✦
-      </div>
-      <h1 style="color: #f87171; font-family: 'Times New Roman', Times, serif; font-size: 26px; font-weight: normal; margin: 0 0 10px 0; letter-spacing: 0.5px;">
-        Payment Not Completed
-      </h1>
-      <p style="color: #cccccc; font-size: 14px; margin: 0; line-height: 1.6;">
-        Dear <strong>${customerName || 'Valued Patron'}</strong>, your recent payment attempt was not completed.
+    <p style="margin: 0 0 6px 0; font-size: 11px; letter-spacing: 1.8px; text-transform: uppercase; color: #78716c;">
+      Payment Notice
+    </p>
+    <h1 style="margin: 0 0 16px 0; font-family: Georgia, 'Times New Roman', serif; font-size: 24px; font-weight: normal; color: #1c1917; letter-spacing: 0.3px;">
+      Payment Not Completed
+    </h1>
+    <p style="margin: 0 0 18px 0; color: #44403c; font-size: 14px; line-height: 1.6;">
+      Dear <strong>${customerName || 'Valued Patron'}</strong>, your recent payment attempt was not completed.
+    </p>
+
+    <div style="background-color: #faf8f5; border: 1px solid #e7e0d4; border-left: 3px solid #8c6823; padding: 14px 16px; margin: 0 0 20px 0;">
+      <p style="margin: 0 0 4px 0; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px; color: #1c1917;">
+        No Funds Have Been Debited
+      </p>
+      <p style="margin: 0; font-size: 13px; color: #57534e; line-height: 1.55;">
+        ${reason || 'The transaction was cancelled or could not be completed by the payment gateway. No amount has been charged to your card or bank account.'}
       </p>
     </div>
 
-    <!-- Reassurance Banner with Solid Hex Colors for Gmail Compatibility -->
-    <div style="background-color: #1a1212; border: 1px solid #991b1b; border-radius: 8px; padding: 18px 20px; margin: 20px 0;">
-      <div style="color: #f87171; font-size: 13px; font-weight: bold; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px;">
-        🛡️ No Funds Have Been Debited
-      </div>
-      <div style="color: #e5e5e5; font-size: 13px; line-height: 1.5;">
-        ${reason || 'The transaction was cancelled or could not be verified by the payment gateway. No funds were debited from your card or bank account.'}
-      </div>
-    </div>
+    <table role="presentation" style="width: 100%; border-collapse: collapse; background-color: #ffffff; border: 1px solid #e7e0d4; margin: 0 0 22px 0; font-size: 13.5px;" cellpadding="0" cellspacing="0">
+      <tr>
+        <td style="padding: 12px 16px; color: #78716c; border-bottom: 1px solid #f0ece3; width: 34%;">Reference</td>
+        <td style="padding: 12px 16px; text-align: right; color: #1c1917; font-family: monospace; font-weight: 600; border-bottom: 1px solid #f0ece3;">${reference || 'N/A'}</td>
+      </tr>
+      <tr>
+        <td style="padding: 12px 16px; color: #78716c; border-bottom: 1px solid #f0ece3;">Item / Service</td>
+        <td style="padding: 12px 16px; text-align: right; color: #1c1917; border-bottom: 1px solid #f0ece3;">${itemName || 'Grand Store Selection'}</td>
+      </tr>
+      ${amount ? `
+      <tr>
+        <td style="padding: 12px 16px; color: #78716c; border-bottom: 1px solid #f0ece3;">Amount</td>
+        <td style="padding: 12px 16px; text-align: right; color: #1c1917; font-weight: 600; border-bottom: 1px solid #f0ece3;">${formatRand(amount)}</td>
+      </tr>
+      ` : ''}
+      <tr>
+        <td style="padding: 12px 16px; color: #78716c;">Status</td>
+        <td style="padding: 12px 16px; text-align: right; color: #57534e; font-weight: 600;">Cancelled / Unpaid</td>
+      </tr>
+    </table>
 
-    <!-- Transaction Specification Box with Full Inline Styles -->
-    <div style="background-color: #111111; border: 1px solid #2a2a2a; border-radius: 8px; padding: 20px; margin: 20px 0;">
-      <table style="width: 100%; border-collapse: collapse; font-size: 14px; color: #dddddd;" cellpadding="0" cellspacing="0">
-        <tr>
-          <td style="padding: 8px 0; color: #888888; width: 35%;">Reference:</td>
-          <td style="padding: 8px 0; text-align: right; font-family: monospace; color: #c9a35b; font-weight: bold;">${reference || 'N/A'}</td>
-        </tr>
-        <tr>
-          <td style="padding: 8px 0; color: #888888;">Item / Service:</td>
-          <td style="padding: 8px 0; text-align: right; color: #ffffff; font-weight: 500;">${itemName || 'Grand Store Selection'}</td>
-        </tr>
-        ${amount ? `
-        <tr>
-          <td style="padding: 8px 0; color: #888888;">Amount:</td>
-          <td style="padding: 8px 0; text-align: right; color: #ffffff; font-weight: bold; font-size: 15px;">${formatRand(amount)}</td>
-        </tr>
-        ` : ''}
-        <tr>
-          <td style="padding: 8px 0; color: #888888;">Status:</td>
-          <td style="padding: 8px 0; text-align: right; color: #f87171; font-weight: bold;">Cancelled / Unpaid</td>
-        </tr>
-      </table>
-    </div>
-
-    <p style="color: #bbbbbb; line-height: 1.6; font-size: 14px; margin: 20px 0;">
-      You can safely retry your payment whenever you are ready. If you need any assistance or would like to arrange an alternative settlement method, our concierge team is always at your service.
+    <p style="margin: 0 0 20px 0; color: #57534e; font-size: 13.5px; line-height: 1.6;">
+      You may retry your payment whenever convenient, or contact our concierge desk if you prefer assistance or an alternative payment option.
     </p>
 
     ${retryUrl ? `
-    <div style="text-align: center; margin: 30px 0 20px 0;">
-      <a href="${retryUrl}" target="_blank" style="background-color: #c9a35b; color: #000000; padding: 14px 32px; font-weight: bold; text-decoration: none; border-radius: 6px; display: inline-block; font-size: 13px; text-transform: uppercase; letter-spacing: 1.5px;">
-        Retry Payment Now &rarr;
+    <div style="text-align: center; margin: 22px 0 6px 0;">
+      <a href="${retryUrl}" target="_blank" style="background-color: #1c1917; color: #ffffff; padding: 12px 28px; font-weight: 600; text-decoration: none; border-radius: 4px; display: inline-block; font-size: 12px; text-transform: uppercase; letter-spacing: 1.4px;">
+        Retry Payment Now
       </a>
     </div>
     ` : ''}
-
-    <div style="height: 1px; background-color: #222222; margin: 25px 0; border: none;"></div>
-
-    <p style="font-size: 12px; color: #777777; margin-bottom: 0; line-height: 1.5;">
-      Need assistance? Contact our concierge at <a href="mailto:concierge@grandstoreglobal.com" style="color: #c9a35b; text-decoration: none;">concierge@grandstoreglobal.com</a> or call our VIP Concierge at <a href="tel:+27824967256" style="color: #c9a35b; text-decoration: none;">+27 82 496 7256</a>.
-    </p>
   `;
 
-  return generateEmailTemplate('Payment Unsuccessful Notice', content);
+  return generateEmailTemplate('Payment Unsuccessful Notice', content, { theme: 'light' });
 };
 
 module.exports = {
