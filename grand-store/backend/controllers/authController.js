@@ -6,6 +6,11 @@ const crypto = require('crypto');
 const axios = require('axios');
 const { sendVerificationSms, normalizeToE164 } = require('../services/smsService');
 
+const {
+  verifyPasswordAndCheckUpgrade,
+  findUserByEmailCaseInsensitive,
+} = require('../utils/passwordUtils');
+
 const normalizeReferralCode = (value) => String(value || '').trim().toUpperCase();
 
 const generateUniqueReferralCode = async () => {
@@ -20,25 +25,6 @@ const findReferrer = async (value) => {
   const code = normalizeReferralCode(value);
   if (!code) return null;
   return User.findOne({ referralCode: code }).select('_id name referralCode');
-};
-
-const verifyPasswordAndCheckUpgrade = async (candidatePassword, user) => {
-  if (!candidatePassword || !user || !user.password) return { isMatch: false, needsUpgrade: false };
-
-  if (user.password.startsWith('$2a$') || user.password.startsWith('$2b$')) {
-    const isMatch = await bcrypt.compare(candidatePassword, user.password);
-    return { isMatch, needsUpgrade: false };
-  }
-
-  // Legacy MD5 hash support from migrated customers (32 hex characters)
-  if (/^[a-f0-9]{32}$/i.test(user.password)) {
-    const md5 = crypto.createHash('md5').update(candidatePassword).digest('hex');
-    if (md5.toLowerCase() === user.password.toLowerCase()) {
-      return { isMatch: true, needsUpgrade: true };
-    }
-  }
-
-  return { isMatch: false, needsUpgrade: false };
 };
 
 const client = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
@@ -182,13 +168,7 @@ const loginUser = async (req, res) => {
       return res.status(400).json({ message: 'Please provide email and password' });
     }
 
-    const cleanEmail = String(email || '').trim().toLowerCase();
-    const user = await User.findOne({
-      $or: [
-        { email: cleanEmail },
-        { email: { $regex: new RegExp(`^${cleanEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') } }
-      ]
-    });
+    const user = await findUserByEmailCaseInsensitive(User, email);
 
     const { isMatch, needsUpgrade } = await verifyPasswordAndCheckUpgrade(password, user);
 

@@ -35,7 +35,7 @@ api.interceptors.request.use(
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response && error.response.status === 401) {
+    if (error.response && error.response.status === 401 && !error.config?.skipAuthLogout) {
       // If the API explicitly rejects authorization, clear the broken session
       localStorage.removeItem('userInfo');
       // Dispatch a custom event so the React app can pick it up without a hard reload if needed,

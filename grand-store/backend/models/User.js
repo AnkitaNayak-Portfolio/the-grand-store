@@ -33,6 +33,16 @@ const userSchema = new mongoose.Schema({
   verificationToken: {
     type: String,
   },
+  vendorOtpHash: {
+    type: String,
+  },
+  vendorOtpExpires: {
+    type: Date,
+  },
+  vendorOtpAttempts: {
+    type: Number,
+    default: 0,
+  },
   resetPasswordToken: String,
   resetPasswordExpire: Date,
   googleId: {

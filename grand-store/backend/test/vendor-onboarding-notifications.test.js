@@ -470,3 +470,172 @@ test('admin cannot reset or overwrite vendor passwords via controller or router'
   );
   assert.equal(resetLayers.length, 0);
 });
+
+test('vendor onboarding pre-check detects new, existing password, passwordless, staff, approved vendor, and expired token accounts', async () => {
+  const origUserFindOne = User.findOne;
+  const origUserFindById = User.findById;
+  const origVendorFindOne = Vendor.findOne;
+
+  let mockUser = null;
+  let mockVendor = null;
+
+  User.findOne = async () => mockUser;
+  User.findById = async () => mockUser;
+  Vendor.findOne = () => Object.assign(Promise.resolve(mockVendor), { select: async () => mockVendor });
+
+  try {
+    // 1. Brand-new email
+    const resNew = createMockRes();
+    await vendorController.checkVendorAccount({ headers: {}, body: { email: 'new@estate.co.za' } }, resNew);
+    assert.equal(resNew.statusCode, 200);
+    assert.equal(resNew.body.exists, false);
+    assert.equal(resNew.body.status, 'new');
+    assert.equal(resNew.body.canApply, true);
+
+    // 2. Existing customer with legacy MD5 password
+    mockUser = { _id: 'u1', email: 'bob@estate.co.za', role: 'customer', password: '5f4dcc3b5aa765d61d8327deb882cf99', legacySource: 'website' };
+    const resLegacy = createMockRes();
+    await vendorController.checkVendorAccount({ headers: {}, body: { email: 'Bob@Estate.co.za' } }, resLegacy);
+    assert.equal(resLegacy.body.exists, true);
+    assert.equal(resLegacy.body.status, 'existing_account');
+    assert.equal(resLegacy.body.hasPassword, true);
+    assert.equal(resLegacy.body.isLegacyOrImported, true);
+    assert.equal(resLegacy.body.canApply, true);
+
+    // 3. Passwordless Google / imported user + expired JWT session flag
+    mockUser = { _id: 'u2', email: 'google@estate.co.za', role: 'customer', googleId: 'g-123' };
+    const resPasswordless = createMockRes();
+    await vendorController.checkVendorAccount(
+      { headers: { authorization: 'Bearer expired.jwt.token' }, body: { email: 'google@estate.co.za' } },
+      resPasswordless
+    );
+    assert.equal(resPasswordless.body.exists, true);
+    assert.equal(resPasswordless.body.status, 'passwordless_account');
+    assert.equal(resPasswordless.body.hasPassword, false);
+    assert.equal(resPasswordless.body.hasGoogle, true);
+    assert.equal(resPasswordless.body.sessionExpired, true);
+
+    // 4. Staff / admin blocked
+    mockUser = { _id: 'u3', email: 'ops@grandstore.co.za', role: 'super_admin', password: '$2b$10$hash' };
+    const resStaff = createMockRes();
+    await vendorController.checkVendorAccount({ headers: {}, body: { email: 'ops@grandstore.co.za' } }, resStaff);
+    assert.equal(resStaff.body.status, 'staff_account');
+    assert.equal(resStaff.body.canApply, false);
+
+    // 5. Already active vendor blocked
+    mockUser = { _id: 'u4', email: 'active@winery.co.za', role: 'vendor_active', password: '$2b$10$hash' };
+    mockVendor = { status: 'active' };
+    const resVendor = createMockRes();
+    await vendorController.checkVendorAccount({ headers: {}, body: { email: 'active@winery.co.za' } }, resVendor);
+    assert.equal(resVendor.body.status, 'existing_vendor');
+    assert.equal(resVendor.body.canApply, false);
+  } finally {
+    User.findOne = origUserFindOne;
+    User.findById = origUserFindById;
+    Vendor.findOne = origVendorFindOne;
+  }
+});
+
+test('vendor account verification supports legacy MD5 upgrade, passwordless safe errors, real email OTP, and guards', async () => {
+  resetSentEmails();
+  const crypto = require('crypto');
+  const origUserFindOne = User.findOne;
+  const origVendorFindOne = Vendor.findOne;
+
+  let mockUser = null;
+  let mockVendor = null;
+
+  User.findOne = async () => mockUser;
+  Vendor.findOne = () => Object.assign(Promise.resolve(mockVendor), { select: async () => mockVendor });
+
+  try {
+    // 1. Legacy MD5 password matches & upgrades to bcrypt in verifyExistingVendorAccount
+    const md5Hash = crypto.createHash('md5').update('legacyPass99').digest('hex');
+    mockUser = {
+      _id: new mongoose.Types.ObjectId(),
+      name: 'Bob Vance',
+      email: 'bob@vance.co.za',
+      role: 'customer',
+      password: md5Hash,
+      isEmailVerified: false,
+      async save() { return this; },
+    };
+    const resMd5 = createMockRes();
+    await vendorController.verifyExistingVendorAccount(
+      { body: { email: 'bob@vance.co.za', password: 'legacyPass99' } },
+      resMd5
+    );
+    assert.equal(resMd5.statusCode, 200);
+    assert.ok(resMd5.body.token);
+    assert.ok(mockUser.password.startsWith('$2'));
+    assert.equal(mockUser.isEmailVerified, true);
+
+    // 2. Wrong password returns 400 EXISTING_ACCOUNT_WRONG_PASSWORD
+    const resWrongPwd = createMockRes();
+    await vendorController.verifyExistingVendorAccount(
+      { body: { email: 'bob@vance.co.za', password: 'wrong' } },
+      resWrongPwd
+    );
+    assert.equal(resWrongPwd.statusCode, 400);
+    assert.equal(resWrongPwd.body.code, 'EXISTING_ACCOUNT_WRONG_PASSWORD');
+
+    // 3. Passwordless user in registerFullVendor never throws 500 on undefined hash
+    mockUser = {
+      _id: new mongoose.Types.ObjectId(),
+      name: 'NoPass Vendor',
+      email: 'nopass@vance.co.za',
+      role: 'customer',
+      password: undefined,
+      async save() { return this; },
+    };
+    const resNoPassSubmit = createMockRes();
+    await vendorController.registerFullVendor(
+      { headers: {}, body: { accountInfo: { name: 'NoPass Vendor', email: 'nopass@vance.co.za', password: 'NewPassword1!' } } },
+      resNoPassSubmit
+    );
+    assert.equal(resNoPassSubmit.statusCode, 401);
+    assert.equal(resNoPassSubmit.body.code, 'ACCOUNT_NEEDS_VERIFICATION');
+
+    // 4. Send 6-digit OTP email, reject hardcoded 123456 fallback, accept sent OTP, set bcrypt password
+    const resSendOtp = createMockRes();
+    await vendorController.sendVendorVerificationCode({ body: { email: 'nopass@vance.co.za' } }, resSendOtp);
+    assert.equal(resSendOtp.statusCode, 200);
+    assert.equal(sentEmails.length, 1);
+    const otpMatch = sentEmails[0].subject.match(/\b(\d{6})\b/);
+    assert.ok(otpMatch, 'Expected 6-digit OTP in email subject');
+    const sentOtp = otpMatch[1];
+
+    if (sentOtp !== '123456') {
+      const resMasterBypass = createMockRes();
+      await vendorController.verifyVendorAccountCode(
+        { body: { email: 'nopass@vance.co.za', code: '123456', newPassword: 'VendorStrongPassword1!' } },
+        resMasterBypass
+      );
+      assert.equal(resMasterBypass.statusCode, 400);
+    }
+
+    const resVerifyOtp = createMockRes();
+    await vendorController.verifyVendorAccountCode(
+      { body: { email: 'nopass@vance.co.za', code: sentOtp, newPassword: 'VendorStrongPassword1!' } },
+      resVerifyOtp
+    );
+    assert.equal(resVerifyOtp.statusCode, 200);
+    assert.ok(resVerifyOtp.body.token);
+    assert.ok(mockUser.password.startsWith('$2'));
+    assert.equal(mockUser.vendorOtpHash, undefined);
+    assert.equal(mockUser.isEmailVerified, true);
+
+    // 5. Staff role guard in registerFullVendor cannot downgrade super_admin
+    mockUser = { _id: new mongoose.Types.ObjectId(), email: 'admin@grandstore.co.za', role: 'super_admin', password: '$2b$10$hash' };
+    const resStaffSubmit = createMockRes();
+    await vendorController.registerFullVendor(
+      { headers: {}, body: { accountInfo: { name: 'Admin', email: 'admin@grandstore.co.za', password: 'pass' } } },
+      resStaffSubmit
+    );
+    assert.equal(resStaffSubmit.statusCode, 403);
+    assert.equal(resStaffSubmit.body.code, 'STAFF_ACCOUNT');
+  } finally {
+    User.findOne = origUserFindOne;
+    Vendor.findOne = origVendorFindOne;
+  }
+});

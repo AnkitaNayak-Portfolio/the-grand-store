@@ -3,14 +3,22 @@ import { useNavigate, Link } from 'react-router-dom';
 import api from '../../api';
 import { useAuth } from '../../context/AuthContext';
 import { useGeoLocation } from '../../context/LocationContext';
-import { AlertCircle, CheckCircle2, ChevronRight, ChevronLeft, UploadCloud, Building2, User, FileText, BadgeCheck, FileSpreadsheet, Landmark, Package, Truck, FileSignature, Globe, Image as ImageIcon, Trash2, ExternalLink, Eye, EyeOff, RefreshCw, Loader2 } from 'lucide-react';
+import { AlertCircle, CheckCircle2, ChevronRight, ChevronLeft, UploadCloud, Building2, User, FileText, BadgeCheck, FileSpreadsheet, Landmark, Package, Truck, FileSignature, Globe, Image as ImageIcon, Trash2, ExternalLink, Eye, EyeOff, RefreshCw, Loader2, Mail, Lock } from 'lucide-react';
 import { auth, googleProvider, signInWithPopup } from '../../firebase';
 import LocationInput from '../../components/LocationInput';
 
-const InputField = ({ label, value, onChange, placeholder, type = 'text' }) => (
+const InputField = ({ label, value, onChange, onBlur, placeholder, type = 'text', readOnly = false }) => (
   <div className="mb-6">
     <label className="block text-[#bdb5a6] text-[10px] font-bold uppercase tracking-widest mb-2">{label}</label>
-    <input type={type} value={value} onChange={onChange} placeholder={placeholder} className="block w-full py-4 border-b border-white/10 bg-transparent text-[#eee8dd] placeholder-white/20 focus:outline-none focus:border-[#c9a35b] sm:text-sm transition-colors rounded-none" />
+    <input
+      type={type}
+      value={value}
+      onChange={onChange}
+      onBlur={onBlur}
+      readOnly={readOnly}
+      placeholder={placeholder}
+      className={`block w-full py-4 border-b border-white/10 bg-transparent text-[#eee8dd] placeholder-white/20 focus:outline-none focus:border-[#c9a35b] sm:text-sm transition-colors rounded-none ${readOnly ? 'opacity-70 cursor-not-allowed' : ''}`}
+    />
   </div>
 );
 
@@ -172,7 +180,7 @@ const FileUploadField = ({ label, url, onChange, uploadFile, required = false })
   );
 };
 export default function OnboardingWizard() {
-  const { user, googleLogin } = useAuth();
+  const { user, googleLogin, updateUser, logout } = useAuth();
   const { country_code } = useGeoLocation();
   const navigate = useNavigate();
 
@@ -218,6 +226,22 @@ export default function OnboardingWizard() {
   const [currentStep, setCurrentStep] = useState(1);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [checkingAccount, setCheckingAccount] = useState(false);
+  const [accountNotice, setAccountNotice] = useState(null);
+  const [pendingReturnStep, setPendingReturnStep] = useState(null);
+  const [submitError, setSubmitError] = useState('');
+  const [verificationUi, setVerificationUi] = useState({
+    existingPassword: '',
+    otpSent: false,
+    otpCode: '',
+    newPassword: '',
+    sendingCode: false,
+    verifying: false,
+    error: '',
+    success: '',
+  });
+  const preserveInMemoryOnAuthRef = useRef(false);
+  const lastCheckedEmailRef = useRef('');
   
   // State for each step
   const [accountInfo, setAccountInfo] = useState({ name: '', email: '', password: '' });
@@ -247,9 +271,19 @@ export default function OnboardingWizard() {
   const [storyInfo, setStoryInfo] = useState({ wineryPhotosUrl: '', winemakerBio: '', brandStory: '' });
 
   useEffect(() => {
-    // If logged in, populate account info
-    if (user && !accountInfo.email) {
-      setAccountInfo({ name: user.name || '', email: user.email || '', password: '' });
+    // If logged in, populate account info cleanly without wiping in-progress wizard state
+    if (user) {
+      setAccountInfo((prev) => ({
+        name: prev.name || user.name || '',
+        email: user.email || prev.email || '',
+        password: '',
+      }));
+    }
+
+    if (preserveInMemoryOnAuthRef.current && user) {
+      preserveInMemoryOnAuthRef.current = false;
+      setLoading(false);
+      return;
     }
 
     // Load active categories and live commercial fee terms
@@ -308,7 +342,11 @@ export default function OnboardingWizard() {
         const savedData = localStorage.getItem('vendor-onboarding-draft');
         if (savedData) {
           const data = JSON.parse(savedData);
-          const belongsToCurrentUser = !user || !data.userId || data.userId === user._id || data.accountInfo?.email === user.email;
+          const belongsToCurrentUser =
+            !user ||
+            !data.userId ||
+            data.userId === user._id ||
+            String(data.accountInfo?.email || '').trim().toLowerCase() === String(user.email || '').trim().toLowerCase();
           if (!hasBackendData || belongsToCurrentUser) {
             const resolvedMode = data.vendorMode === 'local' || data.vendorMode === 'international'
               ? data.vendorMode
@@ -384,12 +422,19 @@ export default function OnboardingWizard() {
     return data;
   };
 
+  const isStep1VerifiedOrNew = () => {
+    if (user) return true;
+    if (accountNotice?.exists) return false;
+    return true;
+  };
+
   const isStepComplete = (stepId) => {
     if (isLocal) {
       switch (stepId) {
         case 1:
-          if (!accountInfo.name || !accountInfo.email) return false;
+          if (!accountInfo.name?.trim() || !accountInfo.email?.trim()) return false;
           if (!user && !accountInfo.password) return false;
+          if (!isStep1VerifiedOrNew()) return false;
           return true;
         case 2:
           return !!(businessInfo.legalName && businessInfo.tradingName && businessInfo.registrationNumber && businessInfo.address);
@@ -417,8 +462,9 @@ export default function OnboardingWizard() {
     } else {
       switch (stepId) {
         case 1:
-          if (!accountInfo.name || !accountInfo.email) return false;
+          if (!accountInfo.name?.trim() || !accountInfo.email?.trim()) return false;
           if (!user && !accountInfo.password) return false;
+          if (!isStep1VerifiedOrNew()) return false;
           return true;
         case 2:
           return !!(businessInfo.legalName && businessInfo.address);
@@ -450,40 +496,252 @@ export default function OnboardingWizard() {
     return true;
   };
 
-  const handleNext = () => {
-    if (!isStepComplete(currentStep)) {
-      alert("Please fill in all required fields before continuing.");
+  const resetVerificationUi = () => {
+    setVerificationUi({
+      existingPassword: '',
+      otpSent: false,
+      otpCode: '',
+      newPassword: '',
+      sendingCode: false,
+      verifying: false,
+      error: '',
+      success: '',
+    });
+  };
+
+  const completeStep1Verification = (authData, nextTargetStep) => {
+    const targetStep = nextTargetStep || pendingReturnStep || 2;
+    preserveInMemoryOnAuthRef.current = true;
+    localStorage.setItem('userInfo', JSON.stringify(authData));
+    updateUser(authData);
+    setAccountInfo({
+      name: authData.name || accountInfo.name,
+      email: authData.email || accountInfo.email.trim().toLowerCase(),
+      password: '',
+    });
+    setAccountNotice(null);
+    setSubmitError('');
+    resetVerificationUi();
+    setPendingReturnStep(null);
+
+    const dataToSave = {
+      currentStep: targetStep,
+      userId: authData._id,
+      vendorMode,
+      sellingCapabilities,
+      accountInfo: {
+        name: authData.name || accountInfo.name,
+        email: authData.email || accountInfo.email.trim().toLowerCase(),
+        password: '',
+      },
+      businessInfo, kycInfo, taxInfo, licenceInfo, customsInfo, bankingInfo, productCategories, deliveryInfo, agreements,
+      credentialsInfo, marketInfo, logisticsInfo, storyInfo,
+    };
+    localStorage.setItem('vendor-onboarding-draft', JSON.stringify(dataToSave));
+    setCurrentStep(targetStep);
+    window.scrollTo(0, 0);
+  };
+
+  const checkAccountStatus = async (emailToCheck) => {
+    const cleanEmail = String(emailToCheck || '').trim().toLowerCase();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return null;
+    }
+    setCheckingAccount(true);
+    try {
+      const { data } = await api.post('/vendor/check-account', { email: cleanEmail }, { skipAuthLogout: true });
+      lastCheckedEmailRef.current = cleanEmail;
+
+      if (data?.sessionExpired && user) {
+        localStorage.removeItem('userInfo');
+        window.dispatchEvent(new Event('auth-unauthorized'));
+      }
+
+      if (!data?.exists) {
+        setAccountNotice(null);
+        return data;
+      }
+
+      if (data.authenticated && data.canApply) {
+        setAccountNotice(null);
+        return data;
+      }
+
+      setAccountNotice(data);
+      if (data.status === 'passwordless_account' || data.status === 'existing_account') {
+        setVerificationUi((prev) => ({
+          ...prev,
+          newPassword: prev.newPassword || accountInfo.password || '',
+          error: '',
+        }));
+      }
+      return data;
+    } catch (err) {
+      console.error('Unable to check account status:', err);
+      return null;
+    } finally {
+      setCheckingAccount(false);
+    }
+  };
+
+  const handleEmailBlur = () => {
+    if (user) return;
+    const cleanEmail = String(accountInfo.email || '').trim().toLowerCase();
+    if (!cleanEmail || cleanEmail === lastCheckedEmailRef.current) return;
+    checkAccountStatus(cleanEmail);
+  };
+
+  const handleVerifyWithExistingPassword = async (passwordToTry) => {
+    const cleanEmail = String(accountInfo.email || '').trim().toLowerCase();
+    const pwd = String(passwordToTry ?? verificationUi.existingPassword ?? accountInfo.password ?? '');
+    if (!cleanEmail || !pwd) {
+      setVerificationUi((prev) => ({ ...prev, error: 'Please enter your existing account password.' }));
+      return false;
+    }
+    setVerificationUi((prev) => ({ ...prev, verifying: true, error: '', success: '' }));
+    try {
+      const { data } = await api.post(
+        '/vendor/verify-existing-account',
+        { email: cleanEmail, password: pwd },
+        { skipAuthLogout: true }
+      );
+      completeStep1Verification(data);
+      return true;
+    } catch (err) {
+      setVerificationUi((prev) => ({
+        ...prev,
+        error: err.response?.data?.message || 'Password did not match. Try again or verify with a 6-digit email code.',
+      }));
+      return false;
+    } finally {
+      setVerificationUi((prev) => ({ ...prev, verifying: false }));
+    }
+  };
+
+  const handleSendVerificationCode = async () => {
+    const cleanEmail = String(accountInfo.email || '').trim().toLowerCase();
+    if (!cleanEmail) return;
+    setVerificationUi((prev) => ({ ...prev, sendingCode: true, error: '', success: '' }));
+    try {
+      const { data } = await api.post(
+        '/vendor/send-verification-code',
+        { email: cleanEmail },
+        { skipAuthLogout: true }
+      );
+      setVerificationUi((prev) => ({
+        ...prev,
+        otpSent: true,
+        success: data?.message || `6-digit code sent to ${cleanEmail}. Check your inbox and spam folder.`,
+        error: '',
+      }));
+    } catch (err) {
+      setVerificationUi((prev) => ({
+        ...prev,
+        error: err.response?.data?.message || 'Unable to send verification code. Please try again.',
+      }));
+    } finally {
+      setVerificationUi((prev) => ({ ...prev, sendingCode: false }));
+    }
+  };
+
+  const handleVerifyEmailCode = async () => {
+    const cleanEmail = String(accountInfo.email || '').trim().toLowerCase();
+    const code = String(verificationUi.otpCode || '').trim();
+    const newPassword = String(verificationUi.newPassword || accountInfo.password || '');
+    if (!/^\d{6}$/.test(code)) {
+      setVerificationUi((prev) => ({ ...prev, error: 'Please enter the 6-digit code from your email.' }));
       return;
     }
-    // Save to localStorage
+    setVerificationUi((prev) => ({ ...prev, verifying: true, error: '', success: '' }));
+    try {
+      const { data } = await api.post(
+        '/vendor/verify-account-code',
+        {
+          email: cleanEmail,
+          code,
+          newPassword,
+          name: accountInfo.name?.trim(),
+        },
+        { skipAuthLogout: true }
+      );
+      completeStep1Verification(data);
+    } catch (err) {
+      setVerificationUi((prev) => ({
+        ...prev,
+        error: err.response?.data?.message || 'Invalid or expired code. Please check your email and try again.',
+      }));
+    } finally {
+      setVerificationUi((prev) => ({ ...prev, verifying: false }));
+    }
+  };
+
+  const handleSwitchEmailAccount = async () => {
+    await logout();
+    lastCheckedEmailRef.current = '';
+    setAccountNotice(null);
+    resetVerificationUi();
+    setAccountInfo((prev) => ({ ...prev, email: '', password: '' }));
+  };
+
+  const handleNext = async () => {
+    if (currentStep === 1) {
+      if (!accountInfo.name?.trim() || !accountInfo.email?.trim()) {
+        alert('Please enter your contact name and email address before continuing.');
+        return;
+      }
+
+      const statusData = await checkAccountStatus(accountInfo.email);
+      if (statusData && !statusData.canApply) {
+        return;
+      }
+
+      if (statusData?.exists && !statusData.authenticated) {
+        if (statusData.hasPassword && accountInfo.password) {
+          await handleVerifyWithExistingPassword(accountInfo.password);
+          return;
+        }
+        return;
+      }
+
+      if (!user && !accountInfo.password) {
+        alert('Please create a password for your vendor account before continuing.');
+        return;
+      }
+    } else if (!isStepComplete(currentStep)) {
+      alert('Please fill in all required fields before continuing.');
+      return;
+    }
+
+    const nextStep = currentStep + 1;
     const dataToSave = {
-      currentStep: currentStep + 1,
+      currentStep: nextStep,
       userId: user?._id,
       vendorMode,
       sellingCapabilities,
       accountInfo, businessInfo, kycInfo, taxInfo, licenceInfo, customsInfo, bankingInfo, productCategories, deliveryInfo, agreements,
-      credentialsInfo, marketInfo, logisticsInfo, storyInfo
+      credentialsInfo, marketInfo, logisticsInfo, storyInfo,
     };
     localStorage.setItem('vendor-onboarding-draft', JSON.stringify(dataToSave));
-    setCurrentStep(prev => prev + 1);
+    setCurrentStep(nextStep);
     window.scrollTo(0, 0);
   };
 
   const handleSubmit = async () => {
     setSaving(true);
+    setSubmitError('');
     try {
       const payload = {
         vendorType: isLocal ? 'local' : 'international',
         sellingCapabilities,
         exportProfile: customsInfo.exportCode ? {
           customsExportCode: customsInfo.exportCode,
-          approvalStatus: (sellingCapabilities === 'international' || sellingCapabilities === 'both') ? 'pending_approval' : 'not_applied'
+          approvalStatus: (sellingCapabilities === 'international' || sellingCapabilities === 'both') ? 'pending_approval' : 'not_applied',
         } : undefined,
         accountInfo, businessInfo, bankingInfo, productCategories, agreements,
-        ...(isLocal ? { kycInfo, taxInfo, licenceInfo, customsInfo, deliveryInfo } : { credentialsInfo, marketInfo, logisticsInfo, storyInfo })
+        ...(isLocal ? { kycInfo, taxInfo, licenceInfo, customsInfo, deliveryInfo } : { credentialsInfo, marketInfo, logisticsInfo, storyInfo }),
       };
-      
-      const res = await api.post(`/vendor/register-full`, payload);
+
+      const res = await api.post(`/vendor/register-full`, payload, { skipAuthLogout: true });
       const data = res.data;
 
       localStorage.removeItem('vendor-onboarding-draft');
@@ -491,7 +749,32 @@ export default function OnboardingWizard() {
       window.location.href = '/customer/profile';
     } catch (err) {
       console.error(err);
-      alert('Error submitting application: ' + (err.response?.data?.message || err.message));
+      const status = err.response?.status;
+      const errCode = err.response?.data?.code;
+      const msg = err.response?.data?.message || err.message || 'Unable to submit application.';
+
+      const authRecoveryCodes = new Set([
+        'EXISTING_ACCOUNT_WRONG_PASSWORD',
+        'EXISTING_ACCOUNT_PASSWORD_REQUIRED',
+        'ACCOUNT_NEEDS_VERIFICATION',
+        'SESSION_EXPIRED',
+      ]);
+
+      if (status === 401 || authRecoveryCodes.has(errCode) || /already exists|expired|verification/i.test(msg)) {
+        if (errCode === 'SESSION_EXPIRED' || (user && status === 401)) {
+          localStorage.removeItem('userInfo');
+          window.dispatchEvent(new Event('auth-unauthorized'));
+        }
+        setPendingReturnStep(steps.length);
+        setSubmitError(msg);
+        await checkAccountStatus(accountInfo.email);
+        setCurrentStep(1);
+        window.scrollTo(0, 0);
+        return;
+      }
+
+      setSubmitError(msg);
+      alert('Error submitting application: ' + msg);
     } finally {
       setSaving(false);
     }
@@ -502,7 +785,7 @@ export default function OnboardingWizard() {
     try {
       const userCredential = await signInWithPopup(auth, googleProvider);
       const userData = await googleLogin(userCredential, 'vendor_pending');
-      setAccountInfo({ name: userData.name, email: userData.email, password: '' });
+      completeStep1Verification(userData, pendingReturnStep || 2);
     } catch (err) {
       console.error('Firebase Google sign-in error:', err);
       if (err.code !== 'auth/popup-closed-by-user') {
@@ -612,17 +895,174 @@ export default function OnboardingWizard() {
             {activeStep === 'Account' && (
               <div className="animate-in fade-in slide-in-from-bottom-4">
                 <h2 className="text-2xl text-[#eee8dd] mb-6">Account Details</h2>
-                <p className="text-[#918a7f] mb-6">Create your vendor account to manage your products and orders.</p>
+                <p className="text-[#918a7f] mb-6">Create your vendor account to manage your products and orders. If you already shopped or imported on The Grand Store before, you can verify ownership right here without losing your progress.</p>
+
+                {pendingReturnStep && (
+                  <div className="mb-6 rounded-xl border border-[#c9a35b]/40 bg-[#c9a35b]/10 p-4 text-xs text-[#f5e6c8] flex items-start gap-3">
+                    <AlertCircle size={18} className="text-[#e1bd70] shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-semibold uppercase tracking-wider text-[#e1bd70] mb-1">All Your Application Progress Is Saved</p>
+                      <p className="text-[#d6cec0] leading-relaxed">
+                        {submitError || 'Verify ownership of your email below — as soon as verified, you will return directly to Step ' + pendingReturnStep + ' to submit.'}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
                 <InputField label="Contact Name" value={accountInfo.name} onChange={e => setAccountInfo({...accountInfo, name: e.target.value})} placeholder="Your full name" />
-                <InputField label="Email Address" type="email" value={accountInfo.email} onChange={e => setAccountInfo({...accountInfo, email: e.target.value})} placeholder="you@company.com" />
+                <InputField
+                  label="Email Address"
+                  type="email"
+                  value={accountInfo.email}
+                  readOnly={Boolean(user)}
+                  onChange={e => {
+                    const nextEmail = e.target.value;
+                    setAccountInfo({ ...accountInfo, email: nextEmail });
+                    if (lastCheckedEmailRef.current !== nextEmail.trim().toLowerCase()) {
+                      setAccountNotice(null);
+                      resetVerificationUi();
+                    }
+                  }}
+                  onBlur={handleEmailBlur}
+                  placeholder="you@company.com"
+                />
                 {user ? (
-                  <div className="bg-white/5 border border-white/10 p-4 rounded-xl mb-6">
-                    <p className="text-[10px] text-green-500 uppercase tracking-widest font-bold mb-1">Authenticated via Google / Login</p>
-                    <p className="text-[#eee8dd] text-sm">You are logged in as {user.email}. Password is not required.</p>
+                  <div className="bg-green-500/10 border border-green-500/30 p-4 rounded-xl mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <p className="text-[10px] text-green-400 uppercase tracking-widest font-bold mb-1">Verified &amp; Signed In</p>
+                      <p className="text-[#eee8dd] text-sm">You are applying as <strong>{user.email}</strong>. Password is not required.</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleSwitchEmailAccount}
+                      className="text-[10px] uppercase tracking-widest font-bold text-[#e1bd70] hover:text-white border border-[#c9a35b]/30 px-3 py-2 rounded-lg shrink-0 transition-colors"
+                    >
+                      Use Different Email
+                    </button>
                   </div>
                 ) : (
                   <>
-                    <InputField label="Password" type="password" value={accountInfo.password} onChange={e => setAccountInfo({...accountInfo, password: e.target.value})} placeholder="Create a strong password" />
+                    <InputField label="Password" type="password" value={accountInfo.password} onChange={e => setAccountInfo({...accountInfo, password: e.target.value})} placeholder={accountNotice?.hasPassword ? 'Enter your existing password (or use email code below)' : 'Create a strong password'} />
+
+                    {checkingAccount && (
+                      <div className="mb-4 flex items-center gap-2 text-xs text-[#e1bd70]">
+                        <Loader2 size={14} className="animate-spin" /> Checking email availability...
+                      </div>
+                    )}
+
+                    {accountNotice && (
+                      <div className={`mb-6 rounded-xl border p-5 ${
+                        accountNotice.status === 'staff_account' || accountNotice.status === 'existing_vendor'
+                          ? 'border-red-500/40 bg-red-500/10'
+                          : 'border-[#c9a35b]/45 bg-[#16130d]'
+                      }`}>
+                        <div className="flex items-start gap-3 mb-4">
+                          <AlertCircle size={18} className={accountNotice.status === 'staff_account' || accountNotice.status === 'existing_vendor' ? 'text-red-400 shrink-0 mt-0.5' : 'text-[#e1bd70] shrink-0 mt-0.5'} />
+                          <div>
+                            <h3 className="text-sm font-semibold text-[#eee8dd] mb-1">
+                              {accountNotice.status === 'staff_account'
+                                ? 'Staff / Admin Email Cannot Apply as Vendor'
+                                : accountNotice.status === 'existing_vendor'
+                                  ? 'Vendor Account Already Exists'
+                                  : accountNotice.status === 'passwordless_account'
+                                    ? 'Existing Profile Needs Email Verification'
+                                    : 'Existing Grand Store Account Detected'}
+                            </h3>
+                            <p className="text-xs text-[#bdb5a6] leading-relaxed">{accountNotice.message}</p>
+                          </div>
+                        </div>
+
+                        {accountNotice.status === 'existing_vendor' && (
+                          <Link
+                            to="/login"
+                            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#c9a35b] text-black text-xs font-bold uppercase tracking-wider hover:brightness-110 transition-all"
+                          >
+                            Sign In to Vendor Portal <ChevronRight size={14} />
+                          </Link>
+                        )}
+
+                        {(accountNotice.status === 'existing_account' || accountNotice.status === 'passwordless_account') && (
+                          <div className="space-y-4 pt-2 border-t border-white/10">
+                            {accountNotice.hasPassword && (
+                              <div className="flex flex-col sm:flex-row gap-2.5">
+                                <input
+                                  type="password"
+                                  value={verificationUi.existingPassword}
+                                  onChange={(e) => setVerificationUi((prev) => ({ ...prev, existingPassword: e.target.value, error: '' }))}
+                                  placeholder="Enter your existing Grand Store password"
+                                  className="flex-1 bg-black/50 border border-white/15 rounded-lg px-3.5 py-2.5 text-sm text-[#eee8dd] placeholder-white/30 focus:outline-none focus:border-[#c9a35b]"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={verificationUi.verifying}
+                                  onClick={() => handleVerifyWithExistingPassword()}
+                                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#c9a35b] text-black text-xs font-bold uppercase tracking-wider hover:brightness-110 disabled:opacity-50 shrink-0"
+                                >
+                                  <Lock size={14} />
+                                  {verificationUi.verifying ? 'Verifying...' : 'Sign In & Continue'}
+                                </button>
+                              </div>
+                            )}
+
+                            <div className="rounded-lg bg-black/40 border border-white/10 p-4">
+                              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+                                <p className="text-xs text-[#eee8dd] font-medium flex items-center gap-2">
+                                  <Mail size={14} className="text-[#c9a35b]" />
+                                  {accountNotice.hasPassword
+                                    ? 'Forgot your password or never signed in before? Verify via email code:'
+                                    : 'Confirm your email via 6-digit code & set a password:'}
+                                </p>
+                                <button
+                                  type="button"
+                                  disabled={verificationUi.sendingCode}
+                                  onClick={handleSendVerificationCode}
+                                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#c9a35b]/40 text-[#e1bd70] hover:bg-[#c9a35b]/10 text-[10px] font-bold uppercase tracking-widest disabled:opacity-50 shrink-0"
+                                >
+                                  {verificationUi.sendingCode ? <Loader2 size={13} className="animate-spin" /> : <Mail size={13} />}
+                                  {verificationUi.otpSent ? 'Resend 6-Digit Code' : 'Send 6-Digit Email Code'}
+                                </button>
+                              </div>
+
+                              {verificationUi.otpSent && (
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mt-3">
+                                  <input
+                                    type="text"
+                                    inputMode="numeric"
+                                    maxLength={6}
+                                    value={verificationUi.otpCode}
+                                    onChange={(e) => setVerificationUi((prev) => ({ ...prev, otpCode: e.target.value.replace(/\D/g, ''), error: '' }))}
+                                    placeholder="6-digit code"
+                                    className="bg-black/60 border border-white/15 rounded-lg px-3.5 py-2.5 text-sm text-white tracking-widest font-mono placeholder-white/30 focus:outline-none focus:border-[#c9a35b]"
+                                  />
+                                  <input
+                                    type="password"
+                                    value={verificationUi.newPassword}
+                                    onChange={(e) => setVerificationUi((prev) => ({ ...prev, newPassword: e.target.value, error: '' }))}
+                                    placeholder={accountNotice.hasPassword ? 'New password (optional)' : 'Set account password *'}
+                                    className="bg-black/60 border border-white/15 rounded-lg px-3.5 py-2.5 text-sm text-white placeholder-white/30 focus:outline-none focus:border-[#c9a35b]"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={verificationUi.verifying}
+                                    onClick={handleVerifyEmailCode}
+                                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#c9a35b] text-black text-xs font-bold uppercase tracking-wider hover:brightness-110 disabled:opacity-50"
+                                  >
+                                    {verificationUi.verifying ? 'Verifying...' : 'Verify & Continue'}
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+
+                            {verificationUi.success && (
+                              <p className="text-xs text-green-400">{verificationUi.success}</p>
+                            )}
+                            {verificationUi.error && (
+                              <p className="text-xs text-red-300">{verificationUi.error}</p>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
                     
                     <div className="relative mt-8 mb-6">
                       <div className="absolute inset-0 flex items-center">
@@ -1062,11 +1502,19 @@ export default function OnboardingWizard() {
           );
           })()}
 
+          {/* Inline submission error on final step */}
+          {submitError && currentStep === steps.length && (
+            <div className="mt-6 rounded-xl border border-red-500/40 bg-red-500/10 p-4 text-xs text-red-200 flex items-start gap-3">
+              <AlertCircle size={16} className="text-red-400 shrink-0 mt-0.5" />
+              <span>{submitError}</span>
+            </div>
+          )}
+
           {/* Navigation Buttons */}
           <div className="flex justify-between mt-12 pt-6 border-t border-white/10">
             <button 
               onClick={() => setCurrentStep(prev => Math.max(1, prev - 1))}
-              disabled={currentStep === 1 || saving}
+              disabled={currentStep === 1 || saving || checkingAccount}
               className="px-4 py-4 text-[#bdb5a6] hover:text-white text-xs font-bold uppercase tracking-widest transition-colors disabled:opacity-50"
             >
               Return
@@ -1075,10 +1523,10 @@ export default function OnboardingWizard() {
             {currentStep < steps.length ? (
               <button 
                 onClick={handleNext}
-                disabled={saving || !canAccessStep(currentStep)}
-                className={`px-8 py-4 text-xs font-bold uppercase tracking-widest text-black flex items-center gap-2  transition-all ${saving || !canAccessStep(currentStep) ? 'bg-[#e1bd70]/50 cursor-not-allowed' : 'bg-[#c9a35b] hover:brightness-110'}`}
+                disabled={saving || checkingAccount || !canAccessStep(currentStep)}
+                className={`px-8 py-4 text-xs font-bold uppercase tracking-widest text-black flex items-center gap-2  transition-all ${saving || checkingAccount || !canAccessStep(currentStep) ? 'bg-[#e1bd70]/50 cursor-not-allowed' : 'bg-[#c9a35b] hover:brightness-110'}`}
               >
-                {saving ? 'Saving...' : 'Save & Continue'} <ChevronRight size={16} />
+                {checkingAccount ? 'Checking...' : saving ? 'Saving...' : 'Save & Continue'} <ChevronRight size={16} />
               </button>
             ) : (
               <button 

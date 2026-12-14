@@ -50,6 +50,10 @@ const uploadSingleDocument = (req, res, next) => {
 };
 
 // Unauthenticated routes for public vendor onboarding
+router.post('/check-account', vendorController.checkVendorAccount);
+router.post('/verify-existing-account', vendorController.verifyExistingVendorAccount);
+router.post('/send-verification-code', vendorController.sendVendorVerificationCode);
+router.post('/verify-account-code', vendorController.verifyVendorAccountCode);
 router.post('/register-full', vendorController.registerFullVendor);
 router.post('/upload-public', uploadSingleDocument, vendorController.uploadDocument);
 

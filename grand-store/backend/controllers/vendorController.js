@@ -7,11 +7,76 @@ const { cleanStandardEmailTemplate } = require('../utils/emailTemplates');
 const { getVendorPlatformConfig, resolveExpectedRegistrationFee, escapeHtml } = require('../utils/vendorPlatformConfig');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
+const crypto = require('crypto');
+const {
+  normalizeEmail,
+  findUserByEmailCaseInsensitive,
+  verifyPasswordAndCheckUpgrade,
+} = require('../utils/passwordUtils');
+
+const STAFF_ROLES = new Set(['admin', 'super_admin', 'accountant', 'product_manager']);
+const APPROVED_VENDOR_ROLES = new Set(['vendor_active', 'vendor_approved_unpaid']);
+const VENDOR_OTP_TTL_MS = 10 * 60 * 1000;
+const MAX_VENDOR_OTP_ATTEMPTS = 5;
 
 const generateToken = (id) => {
   return jwt.sign({ id }, process.env.JWT_SECRET, {
     expiresIn: '30d',
   });
+};
+
+const buildVendorAuthPayload = (user) => ({
+  _id: user._id,
+  name: user.name,
+  email: user.email,
+  role: user.role,
+  token: generateToken(user._id),
+});
+
+const getVendorAccountConflict = (user, existingVendor) => {
+  if (!user) return null;
+  if (STAFF_ROLES.has(user.role)) {
+    return {
+      status: 403,
+      code: 'STAFF_ACCOUNT',
+      message: 'This email belongs to a Grand Store staff or administrator account and cannot be registered as a vendor. Please use a separate business email.',
+    };
+  }
+  if (APPROVED_VENDOR_ROLES.has(user.role) || ['active', 'approved'].includes(existingVendor?.status)) {
+    return {
+      status: 409,
+      code: 'ALREADY_APPROVED_VENDOR',
+      message: 'This email already has an approved vendor account on The Grand Store. Please sign in to access your Vendor Dashboard or complete payment.',
+    };
+  }
+  return null;
+};
+
+const hashVendorOtp = (email, code) =>
+  crypto.createHash('sha256').update(`${normalizeEmail(email)}:${String(code || '').trim()}`).digest('hex');
+
+const findExistingVendorStatus = async (userId) => {
+  const query = Vendor.findOne({ userId });
+  if (query && typeof query.select === 'function') {
+    return query.select('status');
+  }
+  return query;
+};
+
+const resolveTokenUser = async (req) => {
+  const authHeader = req.headers?.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return { tokenPresent: false, tokenValid: false, user: null };
+  }
+  try {
+    const token = authHeader.split(' ')[1];
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const user = await User.findById(decoded.id);
+    if (!user) return { tokenPresent: true, tokenValid: false, user: null };
+    return { tokenPresent: true, tokenValid: true, user };
+  } catch (err) {
+    return { tokenPresent: true, tokenValid: false, user: null };
+  }
 };
 
 const getBusinessDisplayName = (vendor, user) =>
@@ -91,6 +156,259 @@ const notifyVendorApplicationSubmitted = async ({ user, vendor }) => {
   ]);
 };
 
+exports.checkVendorAccount = async (req, res) => {
+  try {
+    const cleanEmail = normalizeEmail(req.body?.email);
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return res.status(400).json({ message: 'Please enter a valid email address.' });
+    }
+
+    const tokenState = await resolveTokenUser(req);
+    const sessionExpired = Boolean(tokenState.tokenPresent && !tokenState.tokenValid);
+
+    if (tokenState.user && normalizeEmail(tokenState.user.email) === cleanEmail) {
+      const existingVendor = await findExistingVendorStatus(tokenState.user._id);
+      const conflict = getVendorAccountConflict(tokenState.user, existingVendor);
+      if (conflict) {
+        return res.json({
+          exists: true,
+          authenticated: true,
+          canApply: false,
+          status: conflict.code === 'STAFF_ACCOUNT' ? 'staff_account' : 'existing_vendor',
+          message: conflict.message,
+        });
+      }
+      return res.json({
+        exists: true,
+        authenticated: true,
+        canApply: true,
+        status: 'authenticated',
+        hasPassword: Boolean(tokenState.user.password),
+        hasGoogle: Boolean(tokenState.user.googleId),
+      });
+    }
+
+    const user = await findUserByEmailCaseInsensitive(User, cleanEmail);
+    if (!user) {
+      return res.json({
+        exists: false,
+        authenticated: false,
+        canApply: true,
+        status: 'new',
+        sessionExpired,
+      });
+    }
+
+    const existingVendor = await findExistingVendorStatus(user._id);
+    const conflict = getVendorAccountConflict(user, existingVendor);
+    if (conflict) {
+      return res.json({
+        exists: true,
+        authenticated: false,
+        canApply: false,
+        status: conflict.code === 'STAFF_ACCOUNT' ? 'staff_account' : 'existing_vendor',
+        message: conflict.message,
+        sessionExpired,
+      });
+    }
+
+    const hasPassword = Boolean(user.password);
+    const isLegacyOrImported = Boolean(
+      user.legacySource ||
+      user.crmSource === 'import_csv' ||
+      (user.password && /^[a-f0-9]{32}$/i.test(user.password))
+    );
+
+    return res.json({
+      exists: true,
+      authenticated: false,
+      canApply: true,
+      hasPassword,
+      hasGoogle: Boolean(user.googleId),
+      isLegacyOrImported,
+      sessionExpired,
+      status: hasPassword ? 'existing_account' : 'passwordless_account',
+      message: hasPassword
+        ? 'An account with this email already exists on The Grand Store (for example from a retail customer account, wishlist, or earlier site import). Enter your existing password, or verify with a 6-digit email code to set a new password.'
+        : 'An existing profile was found for this email without a password (for example from Google Sign-In or an imported customer record). Verify your email with a 6-digit code to set your password and continue.',
+    });
+  } catch (error) {
+    res.status(500).json({ message: 'Unable to check account status', error: error.message });
+  }
+};
+
+exports.verifyExistingVendorAccount = async (req, res) => {
+  try {
+    const cleanEmail = normalizeEmail(req.body?.email);
+    const password = String(req.body?.password || '');
+
+    if (!cleanEmail || !password) {
+      return res.status(400).json({ message: 'Email and password are required.' });
+    }
+
+    const user = await findUserByEmailCaseInsensitive(User, cleanEmail);
+    if (!user) {
+      return res.status(404).json({ message: 'No existing account was found for this email.' });
+    }
+
+    const existingVendor = await findExistingVendorStatus(user._id);
+    const conflict = getVendorAccountConflict(user, existingVendor);
+    if (conflict) {
+      return res.status(conflict.status).json({ code: conflict.code, message: conflict.message });
+    }
+
+    if (!user.password) {
+      return res.status(400).json({
+        code: 'ACCOUNT_NEEDS_VERIFICATION',
+        message: 'This profile has no password yet. Please verify with a 6-digit email code or Continue with Google.',
+      });
+    }
+
+    const { isMatch, needsUpgrade } = await verifyPasswordAndCheckUpgrade(password, user);
+    if (!isMatch) {
+      return res.status(400).json({
+        code: 'EXISTING_ACCOUNT_WRONG_PASSWORD',
+        message: 'Password did not match the existing account. Re-enter your existing password or verify via a 6-digit email code to set a new password.',
+      });
+    }
+
+    if (needsUpgrade) {
+      user.password = await bcrypt.hash(password, 10);
+    }
+    user.isEmailVerified = true;
+    await user.save();
+
+    return res.json(buildVendorAuthPayload(user));
+  } catch (error) {
+    res.status(500).json({ message: 'Unable to verify existing account', error: error.message });
+  }
+};
+
+exports.sendVendorVerificationCode = async (req, res) => {
+  try {
+    const cleanEmail = normalizeEmail(req.body?.email);
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return res.status(400).json({ message: 'Please enter a valid email address.' });
+    }
+
+    const user = await findUserByEmailCaseInsensitive(User, cleanEmail);
+    if (!user) {
+      return res.status(404).json({ message: 'No existing account found for this email. You can create a new password directly in Step 1.' });
+    }
+
+    const existingVendor = await findExistingVendorStatus(user._id);
+    const conflict = getVendorAccountConflict(user, existingVendor);
+    if (conflict) {
+      return res.status(conflict.status).json({ code: conflict.code, message: conflict.message });
+    }
+
+    const code = String(crypto.randomInt(100000, 1000000));
+    user.vendorOtpHash = hashVendorOtp(cleanEmail, code);
+    user.vendorOtpExpires = new Date(Date.now() + VENDOR_OTP_TTL_MS);
+    user.vendorOtpAttempts = 0;
+    await user.save();
+
+    try {
+      await sendVendorEmail({
+        to: user.email,
+        subject: `${code} is your Grand Store Vendor Verification Code`,
+        html: cleanStandardEmailTemplate(
+          'Verify Your Email — Grand Store Vendor Onboarding',
+          `
+            <h2 style="margin-top:0;color:#111;">Vendor Onboarding Email Verification</h2>
+            <p>Use the 6-digit verification code below to confirm ownership of <strong>${escapeHtml(user.email)}</strong> and continue your Grand Store vendor application. This code expires in 10 minutes.</p>
+            <div style="margin:24px 0;padding:18px;background:#111;color:#e1bd70;text-align:center;border-radius:8px;font-size:32px;font-weight:700;letter-spacing:8px;font-family:monospace;">${escapeHtml(code)}</div>
+            <p style="font-size:12px;color:#666;">If you did not request this verification code, you can ignore this email.</p>
+          `
+        ),
+      });
+    } catch (mailErr) {
+      console.error('Failed to send vendor verification code email:', mailErr.message);
+      return res.status(502).json({
+        message: 'Could not send the verification email right now. Please try again in a moment or use Continue with Google.',
+      });
+    }
+
+    return res.json({
+      success: true,
+      message: `A 6-digit verification code has been sent to ${user.email}.`,
+    });
+  } catch (error) {
+    res.status(500).json({ message: 'Unable to send verification code', error: error.message });
+  }
+};
+
+exports.verifyVendorAccountCode = async (req, res) => {
+  try {
+    const cleanEmail = normalizeEmail(req.body?.email);
+    const cleanCode = String(req.body?.code || '').trim();
+    const newPassword = String(req.body?.newPassword || '');
+    const contactName = String(req.body?.name || '').trim();
+
+    if (!cleanEmail || !/^\d{6}$/.test(cleanCode)) {
+      return res.status(400).json({ message: 'Please enter a valid email and 6-digit verification code.' });
+    }
+
+    const user = await findUserByEmailCaseInsensitive(User, cleanEmail);
+    if (!user) {
+      return res.status(404).json({ message: 'Account not found for this email.' });
+    }
+
+    const existingVendor = await findExistingVendorStatus(user._id);
+    const conflict = getVendorAccountConflict(user, existingVendor);
+    if (conflict) {
+      return res.status(conflict.status).json({ code: conflict.code, message: conflict.message });
+    }
+
+    if (!user.vendorOtpHash || !user.vendorOtpExpires || new Date(user.vendorOtpExpires).getTime() <= Date.now()) {
+      return res.status(400).json({ message: 'This verification code has expired or is invalid. Please request a new code.' });
+    }
+
+    if ((user.vendorOtpAttempts || 0) >= MAX_VENDOR_OTP_ATTEMPTS) {
+      user.vendorOtpHash = undefined;
+      user.vendorOtpExpires = undefined;
+      await user.save();
+      return res.status(429).json({ message: 'Too many incorrect verification attempts. Please request a new code.' });
+    }
+
+    const expectedHex = String(user.vendorOtpHash);
+    const candidateHex = hashVendorOtp(cleanEmail, cleanCode);
+    const hashesMatch =
+      expectedHex.length === candidateHex.length &&
+      crypto.timingSafeEqual(Buffer.from(expectedHex, 'utf8'), Buffer.from(candidateHex, 'utf8'));
+
+    if (!hashesMatch) {
+      user.vendorOtpAttempts = (user.vendorOtpAttempts || 0) + 1;
+      if (user.vendorOtpAttempts >= MAX_VENDOR_OTP_ATTEMPTS) {
+        user.vendorOtpHash = undefined;
+        user.vendorOtpExpires = undefined;
+      }
+      await user.save();
+      return res.status(400).json({ message: 'Invalid verification code. Please check your email and try again.' });
+    }
+
+    if (!user.password && !newPassword.trim()) {
+      return res.status(400).json({ message: 'Please enter a password for your vendor account.' });
+    }
+
+    if (newPassword.trim()) {
+      user.password = await bcrypt.hash(newPassword, 10);
+    }
+    if (contactName && (!user.name || user.name === 'Valued Patron')) {
+      user.name = contactName;
+    }
+    user.vendorOtpHash = undefined;
+    user.vendorOtpExpires = undefined;
+    user.vendorOtpAttempts = 0;
+    user.isEmailVerified = true;
+    await user.save();
+
+    return res.json(buildVendorAuthPayload(user));
+  } catch (error) {
+    res.status(500).json({ message: 'Unable to verify email code', error: error.message });
+  }
+};
+
 exports.registerFullVendor = async (req, res) => {
   try {
     const { 
@@ -113,31 +431,24 @@ exports.registerFullVendor = async (req, res) => {
       storyInfo 
     } = req.body;
 
-    let user;
-
-    // Check if token is provided
-    if (req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
-      try {
-        const token = req.headers.authorization.split(' ')[1];
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
-        user = await User.findById(decoded.id);
-      } catch (err) {
-        // Token invalid or expired, continue as unauthenticated
-      }
-    }
+    const tokenState = await resolveTokenUser(req);
+    let user = tokenState.user;
+    let existingVendor = user ? await Vendor.findOne({ userId: user._id }) : null;
 
     if (!user) {
+      if (tokenState.tokenPresent && !tokenState.tokenValid && !accountInfo?.password) {
+        return res.status(401).json({
+          code: 'SESSION_EXPIRED',
+          message: 'Your session expired before submitting. Please verify your email on Step 1 — your application progress has been preserved.',
+        });
+      }
+
       if (!accountInfo || !accountInfo.email) {
         return res.status(400).json({ message: 'Account information is required' });
       }
 
-      const cleanEmail = String(accountInfo.email || '').trim().toLowerCase();
-      user = await User.findOne({
-        $or: [
-          { email: cleanEmail },
-          { email: { $regex: new RegExp(`^${cleanEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') } }
-        ]
-      });
+      const cleanEmail = normalizeEmail(accountInfo.email);
+      user = await findUserByEmailCaseInsensitive(User, cleanEmail);
 
       if (!user) {
         if (!accountInfo.password) {
@@ -146,31 +457,57 @@ exports.registerFullVendor = async (req, res) => {
         const salt = await bcrypt.genSalt(10);
         const hashedPassword = await bcrypt.hash(accountInfo.password, salt);
 
-        // Create new user if they don't exist
         user = await User.create({
-          name: accountInfo.name,
+          name: String(accountInfo.name || '').trim() || cleanEmail.split('@')[0],
           email: cleanEmail,
           password: hashedPassword,
           role: 'vendor_pending',
           isEmailVerified: true
         });
       } else {
-        // If user exists, verify password before giving access to update their account
-        if (!accountInfo.password) {
-          return res.status(401).json({ message: 'Account exists. Please provide your password to proceed.' });
-        }
-        const isMatch = await bcrypt.compare(accountInfo.password, user.password);
-        if (!isMatch) {
-          return res.status(401).json({ message: 'Account already exists. Invalid password provided.' });
+        existingVendor = await Vendor.findOne({ userId: user._id });
+        const conflict = getVendorAccountConflict(user, existingVendor);
+        if (conflict) {
+          return res.status(conflict.status).json({ code: conflict.code, message: conflict.message });
         }
 
-        // If password matches, update their role
+        if (!user.password) {
+          return res.status(401).json({
+            code: 'ACCOUNT_NEEDS_VERIFICATION',
+            message: 'An existing profile was found for this email without a password (e.g., Google Sign-In or imported customer record). Please verify your email with a 6-digit code on Step 1.',
+          });
+        }
+
+        if (!accountInfo.password) {
+          return res.status(401).json({
+            code: 'EXISTING_ACCOUNT_PASSWORD_REQUIRED',
+            message: 'Account already exists. Please sign in or verify your email with a 6-digit code on Step 1.',
+          });
+        }
+
+        const { isMatch, needsUpgrade } = await verifyPasswordAndCheckUpgrade(accountInfo.password, user);
+        if (!isMatch) {
+          return res.status(401).json({
+            code: 'EXISTING_ACCOUNT_WRONG_PASSWORD',
+            message: 'Account already exists. Invalid password provided. Please sign in or verify your email on Step 1 to set a new password.',
+          });
+        }
+
+        if (needsUpgrade) {
+          user.password = await bcrypt.hash(accountInfo.password, 10);
+        }
+        if (accountInfo.name && (!user.name || user.name === 'Valued Patron')) {
+          user.name = String(accountInfo.name).trim();
+        }
         user.role = 'vendor_pending';
         user.isEmailVerified = true;
         await user.save();
       }
     } else {
-      // User was authenticated via token, just update their role
+      const conflict = getVendorAccountConflict(user, existingVendor);
+      if (conflict) {
+        return res.status(conflict.status).json({ code: conflict.code, message: conflict.message });
+      }
       user.role = 'vendor_pending';
       user.isEmailVerified = true;
       await user.save();
@@ -180,7 +517,7 @@ exports.registerFullVendor = async (req, res) => {
     const resolvedCapabilities = sellingCapabilities || (vendorType === 'international' ? 'international' : 'domestic');
 
     // Check if vendor application already exists for this user
-    let vendor = await Vendor.findOne({ userId: user._id });
+    let vendor = existingVendor || await Vendor.findOne({ userId: user._id });
     if (vendor) {
       // Overwrite existing application
       vendor.vendorType = vendorType || 'local';
