@@ -34,6 +34,7 @@ import LuxuryBannerSection from './features/home/components/LuxuryBannerSection'
 import AuctionCampaign from './features/home/components/AuctionCampaign'
 import AdminProducts from './features/admin/AdminProducts'
 import AdminLuxuryShowcase from './features/admin/AdminLuxuryShowcase'
+import AdminHomeSpotlights from './features/admin/AdminHomeSpotlights'
 import AdminOrders from './features/admin/AdminOrders'
 import AdminOrderDetail from './features/admin/AdminOrderDetail'
 import LatestBlogs from './features/home/components/LatestBlogs'
@@ -1012,6 +1013,7 @@ function App() {
           <Route path="chatbot" element={<AdminChatbot />} />
           <Route path="products" element={<AdminProducts />} />
           <Route path="luxury-showcase" element={<AdminLuxuryShowcase />} />
+          <Route path="home-spotlights" element={<AdminHomeSpotlights />} />
 
           <Route path="orders" element={<AdminOrders />} />
           <Route path="orders/:id" element={<AdminOrderDetail onNotify={showToast} />} />
