@@ -225,6 +225,7 @@ app.use('/api/academy', require("./routes/vendorAcademyRoutes"));
 app.use('/api/partners', require("./routes/partnerDestinationRoutes"));
 app.use('/api/blogs', require("./routes/blogPostRoutes"));
 app.use('/api/luxury-showcase', require("./routes/luxuryShowcaseRoutes"));
+app.use('/api/home-spotlight', require("./routes/homeSpotlightRoutes"));
 app.use('/api/tickets', require("./routes/ticketRoutes"));
 app.use('/api/crm', require("./routes/crmRoutes"));
 app.use('/api/visitors', require("./routes/visitorRoutes"));

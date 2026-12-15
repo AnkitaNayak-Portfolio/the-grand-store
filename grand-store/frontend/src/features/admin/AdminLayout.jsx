@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation, Navigate, Outlet } from 'react-router-dom';
-import { LayoutDashboard, Users, Building2, Gavel, Wallet, Settings, Menu, X, LogOut, ArrowLeft, Star, Package, ShoppingBag, Tv, Mail, Activity, Briefcase, Shield, Gem, Award, MessageSquare, Bot, CalendarCheck, Tag, Layers, Flame, Wine, UserCheck, GraduationCap, Home, Compass, BookOpen, Crown, Coins, Bell } from 'lucide-react';
+import { LayoutDashboard, Users, Building2, Gavel, Wallet, Settings, Menu, X, LogOut, ArrowLeft, Star, Package, ShoppingBag, Tv, Mail, Activity, Briefcase, Shield, Gem, Award, MessageSquare, Bot, CalendarCheck, Tag, Layers, Flame, Wine, UserCheck, GraduationCap, Home, Compass, BookOpen, Crown, Coins, Bell, Sparkles } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../api';
 import NotificationBell from '../../components/NotificationBell';
@@ -235,6 +235,9 @@ export default function AdminLayout() {
                 </button>
                 <button onClick={() => handleNavigate('/admin/luxury-showcase')} className={navItemClass('/admin/luxury-showcase')}>
                   <Crown size={16} /> M Collection Poster
+                </button>
+                <button onClick={() => handleNavigate('/admin/home-spotlights')} className={navItemClass('/admin/home-spotlights')}>
+                  <Sparkles size={16} /> New &amp; Festive Products
                 </button>
                 <button onClick={() => handleNavigate('/admin/orders')} className={navItemClass('/admin/orders')}>
                   <ShoppingBag size={16} /> Retail Orders
