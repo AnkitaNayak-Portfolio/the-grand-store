@@ -32,8 +32,7 @@ export default function AdminBankTransfers() {
       setLoading(true);
       const userInfo = JSON.parse(localStorage.getItem("userInfo") || "{}");
       const token = userInfo.token;
-      const API_URL = import.meta.env.VITE_API_URL || "";
-      const res = await api.get(`${API_URL}/api/admin/bank-transfers`, {
+      const res = await api.get('/admin/bank-transfers', {
         headers: { Authorization: `Bearer ${token}` },
       });
       setOrders(res.data);
@@ -72,12 +71,11 @@ export default function AdminBankTransfers() {
       closeModal();
       const userInfo = JSON.parse(localStorage.getItem("userInfo") || "{}");
       const token = userInfo.token;
-      const API_URL = import.meta.env.VITE_API_URL || "";
       const approvalPath = recordType === 'event'
-        ? `/api/events/bookings/${orderId}/bank-transfer/approve`
-        : `/api/orders/${orderId}/bank-transfer/approve`;
+        ? `/events/bookings/${orderId}/bank-transfer/approve`
+        : `/orders/${orderId}/bank-transfer/approve`;
       await api.post(
-        `${API_URL}${approvalPath}`,
+        approvalPath,
         {},
         {
           headers: { Authorization: `Bearer ${token}` },
@@ -109,12 +107,11 @@ export default function AdminBankTransfers() {
       closeModal();
       const userInfo = JSON.parse(localStorage.getItem("userInfo") || "{}");
       const token = userInfo.token;
-      const API_URL = import.meta.env.VITE_API_URL || "";
       const rejectionPath = recordType === 'event'
-        ? `/api/events/bookings/${orderId}/bank-transfer/reject`
-        : `/api/orders/${orderId}/bank-transfer/reject`;
+        ? `/events/bookings/${orderId}/bank-transfer/reject`
+        : `/orders/${orderId}/bank-transfer/reject`;
       await api.post(
-        `${API_URL}${rejectionPath}`,
+        rejectionPath,
         { reason: rejectReason },
         {
           headers: { Authorization: `Bearer ${token}` },

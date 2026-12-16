@@ -17,10 +17,20 @@ const EMPTY_SLOT = {
   enabled: false,
   purpose: '',
   imageUrl: '',
+  mediaType: 'image',
   productId: '',
   productRefId: '',
+  productIds: [],
+  productRefIds: [],
   product: null,
+  products: [],
 };
+
+function isVideoMedia(url, mediaType) {
+  if (mediaType === 'video') return true;
+  const s = String(url || '');
+  return /\/video\/upload\//i.test(s) || /\.(mp4|mov|webm|m4v|avi|mkv)(\?|#|$)/i.test(s);
+}
 
 function SlotEditorCard({
   slotKey,
@@ -29,46 +39,77 @@ function SlotEditorCard({
   placeholderPurpose,
   slotData,
   products,
-  isModeAllowed,
   uploading,
   onToggle,
   onPurposeChange,
   onImageUpload,
   onImageClear,
-  onSelectProduct,
+  onUpdateProducts,
 }) {
   const [productQuery, setProductQuery] = useState('');
   const [dropdownOpen, setDropdownOpen] = useState(false);
 
-  const selectedProduct = useMemo(() => {
-    if (!slotData) return null;
-    if (slotData.product && (slotData.product._id || slotData.product.id)) {
-      return slotData.product;
+  const selectedProducts = useMemo(() => {
+    if (!slotData) return [];
+    if (Array.isArray(slotData.products) && slotData.products.length > 0) {
+      return slotData.products;
     }
-    return (
-      products.find(
-        (p) =>
-          (slotData.productId && String(p._id) === String(slotData.productId)) ||
-          (slotData.productRefId && String(p.id) === String(slotData.productRefId))
-      ) || null
-    );
+    const refs = [
+      ...(Array.isArray(slotData.productIds) ? slotData.productIds : []),
+      ...(Array.isArray(slotData.productRefIds) ? slotData.productRefIds : []),
+      ...(slotData.productId ? [slotData.productId] : []),
+      ...(slotData.productRefId ? [slotData.productRefId] : []),
+    ]
+      .map((v) => String(v || '').trim())
+      .filter(Boolean);
+
+    const uniqueRefs = [...new Set(refs)];
+    if (uniqueRefs.length === 0) {
+      return slotData.product && (slotData.product._id || slotData.product.id)
+        ? [slotData.product]
+        : [];
+    }
+
+    const seen = new Set();
+    const matched = [];
+    uniqueRefs.forEach((ref) => {
+      const prod = products.find(
+        (p) => String(p._id) === ref || (p.id && String(p.id) === ref)
+      );
+      if (prod && !seen.has(String(prod._id))) {
+        seen.add(String(prod._id));
+        matched.push(prod);
+      }
+    });
+    return matched;
   }, [slotData, products]);
+
+  const toggleProductSelection = (prod) => {
+    const pid = String(prod._id || prod.id);
+    const exists = selectedProducts.some(
+      (item) => String(item._id || item.id) === pid || (prod.id && String(item.id) === String(prod.id))
+    );
+    const nextList = exists
+      ? selectedProducts.filter(
+          (item) => String(item._id || item.id) !== pid && !(prod.id && String(item.id) === String(prod.id))
+        )
+      : [...selectedProducts, prod];
+    onUpdateProducts(nextList);
+  };
 
   const filteredProducts = useMemo(() => {
     const q = productQuery.trim().toLowerCase();
-    if (!q) return products.slice(0, 25);
-    return products
-      .filter((p) => {
-        const name = String(p.name || '').toLowerCase();
-        const brand = String(p.brand || '').toLowerCase();
-        const cat = String(p.category || '').toLowerCase();
-        return name.includes(q) || brand.includes(q) || cat.includes(q);
-      })
-      .slice(0, 25);
+    if (!q) return products;
+    return products.filter((p) => {
+      const name = String(p.name || '').toLowerCase();
+      const brand = String(p.brand || '').toLowerCase();
+      const cat = String(p.category || '').toLowerCase();
+      return name.includes(q) || brand.includes(q) || cat.includes(q);
+    });
   }, [products, productQuery]);
 
   const willRenderOnMobile = Boolean(
-    isModeAllowed && slotData.enabled && (selectedProduct || slotData.imageUrl)
+    slotData.enabled && (selectedProducts.length > 0 || slotData.imageUrl)
   );
 
   return (
@@ -81,9 +122,7 @@ function SlotEditorCard({
           </span>
           <h2 className="text-lg font-serif text-white mt-0.5">{title}</h2>
           <p className="text-xs text-white/50 mt-1">
-            {!isModeAllowed
-              ? 'Hidden because another option is chosen in Display Mode above.'
-              : slotData.enabled
+            {slotData.enabled
               ? willRenderOnMobile
                 ? 'Active — visible above Categories in the mobile app.'
                 : 'Turned ON — upload an image or pick a product to show on mobile.'
@@ -124,25 +163,37 @@ function SlotEditorCard({
         />
       </div>
 
-      {/* Image Upload */}
+      {/* Media Upload (Image or Video) */}
       <div>
         <label className="block text-xs uppercase tracking-wider text-white/70 font-semibold mb-2">
-          Banner Image
+          Banner Media (Image or Video)
         </label>
         {slotData.imageUrl ? (
           <div className="relative rounded-xl overflow-hidden border border-white/15 bg-black/60">
-            <img
-              src={slotData.imageUrl}
-              alt={title}
-              className="w-full h-44 object-cover"
-            />
-            <div className="absolute top-2.5 right-2.5 flex items-center gap-2">
+            {isVideoMedia(slotData.imageUrl, slotData.mediaType) ? (
+              <video
+                src={slotData.imageUrl}
+                autoPlay
+                muted
+                loop
+                playsInline
+                controls
+                className="w-full h-44 object-cover bg-black"
+              />
+            ) : (
+              <img
+                src={slotData.imageUrl}
+                alt={title}
+                className="w-full h-44 object-cover"
+              />
+            )}
+            <div className="absolute top-2.5 right-2.5 flex items-center gap-2 z-10">
               <label className="cursor-pointer bg-black/80 hover:bg-black text-white text-xs px-3 py-1.5 rounded-lg border border-white/20 flex items-center gap-1.5">
                 <Upload size={13} />
                 <span>{uploading ? 'Uploading...' : 'Replace'}</span>
                 <input
                   type="file"
-                  accept="image/*"
+                  accept="image/*,video/*"
                   className="hidden"
                   disabled={uploading}
                   onChange={(e) => {
@@ -156,7 +207,7 @@ function SlotEditorCard({
                 type="button"
                 onClick={onImageClear}
                 className="bg-black/80 hover:bg-red-950/90 text-white/80 hover:text-red-300 p-1.5 rounded-lg border border-white/20"
-                title="Remove image"
+                title="Remove media"
               >
                 <X size={14} />
               </button>
@@ -166,12 +217,12 @@ function SlotEditorCard({
           <label className="flex flex-col items-center justify-center gap-2 h-36 rounded-xl border border-dashed border-white/20 hover:border-[#c9a35b]/60 bg-black/30 cursor-pointer transition-colors">
             <ImageIcon size={24} className="text-[#c9a35b]" />
             <span className="text-xs text-white/75 font-medium">
-              {uploading ? 'Uploading image...' : `Click to upload ${title} image`}
+              {uploading ? 'Uploading media...' : `Click to upload ${title} image or video`}
             </span>
-            <span className="text-[11px] text-white/40">PNG, JPG, or WEBP up to 10MB</span>
+            <span className="text-[11px] text-white/40">PNG, JPG, WEBP, MP4, MOV, or WEBM up to 60MB</span>
             <input
               type="file"
-              accept="image/*"
+              accept="image/*,video/*"
               className="hidden"
               disabled={uploading}
               onChange={(e) => {
@@ -184,38 +235,62 @@ function SlotEditorCard({
         )}
       </div>
 
-      {/* Product Selector */}
+      {/* Product Selector (1 or multiple) */}
       <div className="relative">
-        <label className="block text-xs uppercase tracking-wider text-white/70 font-semibold mb-2">
-          Select Linked Product (redirects on tap)
-        </label>
-
-        {selectedProduct && (
-          <div className="flex items-center justify-between gap-3 bg-white/[0.04] border border-[#c9a35b]/35 rounded-xl p-2.5 mb-2.5">
-            <div className="flex items-center gap-3 min-w-0">
-              {selectedProduct.image ? (
-                <img
-                  src={selectedProduct.image}
-                  alt={selectedProduct.name}
-                  className="w-11 h-11 object-contain rounded-lg bg-black/60 p-1 shrink-0"
-                />
-              ) : null}
-              <div className="min-w-0">
-                <div className="text-sm font-semibold text-white truncate">
-                  {selectedProduct.name}
-                </div>
-                <div className="text-xs text-[#c9a35b]">
-                  {selectedProduct.category || 'Spirit'} · R{Number(selectedProduct.price || 0).toFixed(2)}
-                </div>
-              </div>
-            </div>
+        <div className="flex items-center justify-between mb-2">
+          <label className="block text-xs uppercase tracking-wider text-white/70 font-semibold">
+            Select Linked Product(s) ({selectedProducts.length} selected)
+          </label>
+          {selectedProducts.length > 0 && (
             <button
               type="button"
-              onClick={() => onSelectProduct(null)}
-              className="text-xs text-white/50 hover:text-red-400 px-2 py-1"
+              onClick={() => onUpdateProducts([])}
+              className="text-[11px] text-white/50 hover:text-red-400"
             >
-              Clear
+              Clear all
             </button>
+          )}
+        </div>
+        <p className="text-[11px] text-white/40 mb-2.5">
+          Pick 1 bottle to open its detail page directly, or pick multiple to open a curated collection list on tap.
+        </p>
+
+        {selectedProducts.length > 0 && (
+          <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5 mb-2.5">
+            {selectedProducts.map((item) => (
+              <div
+                key={item._id || item.id}
+                className="flex items-center justify-between gap-3 bg-white/[0.04] border border-[#c9a35b]/35 rounded-xl p-2"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  {item.image ? (
+                    <div className="w-10 h-10 rounded-lg bg-black/60 p-1 shrink-0 overflow-hidden flex items-center justify-center">
+                      <img
+                        src={item.image}
+                        alt={item.name}
+                        className="w-full h-full object-contain"
+                      />
+                    </div>
+                  ) : null}
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-white truncate">
+                      {item.name}
+                    </div>
+                    <div className="text-[11px] text-[#c9a35b]">
+                      {item.category || 'Spirit'} · R{Number(item.price || 0).toFixed(2)}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => toggleProductSelection(item)}
+                  className="text-xs text-white/50 hover:text-red-400 px-2 py-1 shrink-0"
+                  title="Remove product"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+            ))}
           </div>
         )}
 
@@ -229,21 +304,23 @@ function SlotEditorCard({
               setProductQuery(e.target.value);
               setDropdownOpen(true);
             }}
-            placeholder={`Search product for ${slotKey === 'new' ? 'New Product' : 'Festive Product'}...`}
+            placeholder={`Search & click to add/remove products for ${slotKey === 'new' ? 'New Product' : 'Festive Product'}...`}
             className="w-full bg-black/50 border border-white/15 focus:border-[#c9a35b] rounded-xl pl-10 pr-4 py-2.5 text-sm text-white placeholder:text-white/30 outline-none"
           />
         </div>
 
         {dropdownOpen && (
-          <div className="mt-1.5 max-h-56 overflow-y-auto rounded-xl border border-white/15 bg-[#12110e] shadow-2xl divide-y divide-white/[0.05]">
-            <div className="flex items-center justify-between px-3 py-1.5 bg-white/[0.03] text-[11px] text-white/50">
-              <span>{filteredProducts.length} matching products</span>
+          <div className="mt-1.5 max-h-72 overflow-y-auto rounded-xl border border-white/15 bg-[#12110e] shadow-2xl divide-y divide-white/[0.05]">
+            <div className="sticky top-0 z-10 flex items-center justify-between px-3 py-2 bg-[#1a1712] border-b border-white/10 text-[11px] text-white/60">
+              <span>
+                Showing {filteredProducts.length} of {products.length} products · {selectedProducts.length} selected
+              </span>
               <button
                 type="button"
                 onClick={() => setDropdownOpen(false)}
-                className="text-[#c9a35b] hover:underline"
+                className="text-[#c9a35b] font-semibold hover:underline"
               >
-                Close
+                Done
               </button>
             </div>
             {filteredProducts.length === 0 ? (
@@ -252,45 +329,46 @@ function SlotEditorCard({
               </div>
             ) : (
               filteredProducts.map((p) => {
-                const isSelected =
-                  selectedProduct &&
-                  (String(selectedProduct._id) === String(p._id) ||
-                    String(selectedProduct.id) === String(p.id));
+                const isSelected = selectedProducts.some(
+                  (sel) =>
+                    String(sel._id) === String(p._id) ||
+                    (sel.id && p.id && String(sel.id) === String(p.id))
+                );
                 return (
                   <button
                     key={p._id || p.id}
                     type="button"
-                    onClick={() => {
-                      onSelectProduct(p);
-                      setProductQuery('');
-                      setDropdownOpen(false);
-                    }}
-                    className={`w-full flex items-center gap-3 px-3 py-2 text-left hover:bg-white/[0.06] transition-colors ${
+                    onClick={() => toggleProductSelection(p)}
+                    className={`w-full flex items-center justify-start gap-3 px-3 py-2.5 text-left hover:bg-white/[0.06] transition-colors ${
                       isSelected ? 'bg-[#c9a35b]/15' : ''
                     }`}
                   >
                     {p.image ? (
-                      <img
-                        src={p.image}
-                        alt={p.name}
-                        className="w-9 h-9 object-contain rounded bg-black/50 shrink-0"
-                      />
-                    ) : (
-                      <div className="w-9 h-9 rounded bg-white/5 shrink-0" />
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <div className="text-xs font-medium text-white truncate">
-                        {p.name}
+                      <div className="w-10 h-10 rounded-lg bg-black/60 border border-white/10 shrink-0 overflow-hidden flex items-center justify-center p-0.5">
+                        <img
+                          src={p.image}
+                          alt={p.name}
+                          className="w-full h-full object-contain"
+                        />
                       </div>
-                      <div className="text-[11px] text-white/50 truncate">
+                    ) : (
+                      <div className="w-10 h-10 rounded-lg bg-white/5 shrink-0" />
+                    )}
+                    <div className="min-w-0 flex-1 text-left">
+                      <div className="text-xs font-medium text-white truncate">
+                        {p.name || 'Unnamed Product'}
+                      </div>
+                      <div className="text-[11px] text-white/55 truncate">
                         {p.category || 'Collection'} · R{Number(p.price || 0).toFixed(2)}
                       </div>
                     </div>
-                    {isSelected && (
-                      <span className="text-[10px] font-bold uppercase text-[#c9a35b]">
-                        Selected
-                      </span>
-                    )}
+                    <span
+                      className={`text-[10px] font-bold uppercase shrink-0 ${
+                        isSelected ? 'text-[#c9a35b]' : 'text-white/35'
+                      }`}
+                    >
+                      {isSelected ? '✓ Added' : '+ Add'}
+                    </span>
                   </button>
                 );
               })
@@ -310,9 +388,8 @@ export default function AdminHomeSpotlights() {
   const [error, setError] = useState(null);
   const [products, setProducts] = useState([]);
 
-  const [displayMode, setDisplayMode] = useState('both');
-  const [newSlot, setNewSlot] = useState({ ...EMPTY_SLOT, purpose: 'New Arrival' });
-  const [festiveSlot, setFestiveSlot] = useState({ ...EMPTY_SLOT, purpose: 'Festive Pick' });
+  const [newSlot, setNewSlot] = useState({ ...EMPTY_SLOT });
+  const [festiveSlot, setFestiveSlot] = useState({ ...EMPTY_SLOT });
 
   const loadData = async () => {
     try {
@@ -324,7 +401,6 @@ export default function AdminHomeSpotlights() {
       ]);
 
       const cfg = configRes.data || {};
-      setDisplayMode(['new', 'festive', 'both'].includes(cfg.displayMode) ? cfg.displayMode : 'both');
       setNewSlot({ ...EMPTY_SLOT, ...(cfg.newSlot || {}) });
       setFestiveSlot({ ...EMPTY_SLOT, ...(cfg.festiveSlot || {}) });
 
@@ -350,20 +426,23 @@ export default function AdminHomeSpotlights() {
       setUploadingSlot(slotKey);
       setError(null);
       const formData = new FormData();
-      formData.append('image', file);
+      formData.append('media', file);
       const res = await api.post('/home-spotlight/upload', formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
       const url = res.data?.url;
-      if (!url) throw new Error('Image upload did not return a URL');
+      if (!url) throw new Error('Media upload did not return a URL');
+      const mediaType =
+        res.data?.mediaType ||
+        (file?.type?.startsWith('video/') || isVideoMedia(url) ? 'video' : 'image');
 
       if (slotKey === 'new') {
-        setNewSlot((prev) => ({ ...prev, imageUrl: url }));
+        setNewSlot((prev) => ({ ...prev, imageUrl: url, mediaType }));
       } else {
-        setFestiveSlot((prev) => ({ ...prev, imageUrl: url }));
+        setFestiveSlot((prev) => ({ ...prev, imageUrl: url, mediaType }));
       }
     } catch (err) {
-      setError(err.response?.data?.message || err.message || 'Image upload failed');
+      setError(err.response?.data?.message || err.message || 'Media upload failed');
     } finally {
       setUploadingSlot(null);
     }
@@ -376,22 +455,43 @@ export default function AdminHomeSpotlights() {
       setError(null);
       setMessage(null);
 
+      const buildSlotPayload = (slot) => {
+        const list = Array.isArray(slot.products) && slot.products.length > 0
+          ? slot.products
+          : slot.product
+          ? [slot.product]
+          : [];
+        const productIds = list.length > 0
+          ? list.map((p) => p._id).filter(Boolean)
+          : Array.isArray(slot.productIds)
+          ? slot.productIds
+          : slot.productId
+          ? [slot.productId]
+          : [];
+        const productRefIds = list.length > 0
+          ? list.map((p) => p.id || String(p._id)).filter(Boolean)
+          : Array.isArray(slot.productRefIds)
+          ? slot.productRefIds
+          : slot.productRefId
+          ? [slot.productRefId]
+          : [];
+
+        return {
+          enabled: Boolean(slot.enabled),
+          purpose: slot.purpose || '',
+          imageUrl: slot.imageUrl || '',
+          mediaType: slot.imageUrl ? (isVideoMedia(slot.imageUrl, slot.mediaType) ? 'video' : 'image') : 'image',
+          productId: productIds[0] || null,
+          productRefId: productRefIds[0] || '',
+          productIds,
+          productRefIds,
+        };
+      };
+
       const payload = {
-        displayMode,
-        newSlot: {
-          enabled: Boolean(newSlot.enabled),
-          purpose: newSlot.purpose || '',
-          imageUrl: newSlot.imageUrl || '',
-          productId: newSlot.productId || newSlot.product?._id || null,
-          productRefId: newSlot.productRefId || newSlot.product?.id || '',
-        },
-        festiveSlot: {
-          enabled: Boolean(festiveSlot.enabled),
-          purpose: festiveSlot.purpose || '',
-          imageUrl: festiveSlot.imageUrl || '',
-          productId: festiveSlot.productId || festiveSlot.product?._id || null,
-          productRefId: festiveSlot.productRefId || festiveSlot.product?.id || '',
-        },
+        displayMode: 'both',
+        newSlot: buildSlotPayload(newSlot),
+        festiveSlot: buildSlotPayload(festiveSlot),
       };
 
       const res = await api.put('/home-spotlight', payload);
@@ -406,14 +506,11 @@ export default function AdminHomeSpotlights() {
     }
   };
 
-  const allowNew = displayMode === 'new' || displayMode === 'both';
-  const allowFestive = displayMode === 'festive' || displayMode === 'both';
-
   const previewSlots = [
-    ...(allowNew && newSlot.enabled && (newSlot.imageUrl || newSlot.product)
+    ...(newSlot.enabled && (newSlot.imageUrl || (newSlot.products?.length > 0) || newSlot.product)
       ? [{ key: 'new', badge: 'New Product', ...newSlot }]
       : []),
-    ...(allowFestive && festiveSlot.enabled && (festiveSlot.imageUrl || festiveSlot.product)
+    ...(festiveSlot.enabled && (festiveSlot.imageUrl || (festiveSlot.products?.length > 0) || festiveSlot.product)
       ? [{ key: 'festive', badge: 'Festive Product', ...festiveSlot }]
       : []),
   ];
@@ -468,45 +565,6 @@ export default function AdminHomeSpotlights() {
         </div>
       )}
 
-      {/* Radio Button Group */}
-      <div className="bg-[#0e0d0b] border border-white/10 rounded-2xl p-5">
-        <div className="text-xs uppercase tracking-wider text-white/70 font-semibold mb-3">
-          Which section should appear on Mobile Home?
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          {[
-            { value: 'new', title: 'New Product', desc: 'Show only the New Product banner' },
-            { value: 'festive', title: 'Festive Product', desc: 'Show only the Festive Product banner' },
-            { value: 'both', title: 'Both', desc: 'Show any active New & Festive banners side by side' },
-          ].map((opt) => {
-            const active = displayMode === opt.value;
-            return (
-              <label
-                key={opt.value}
-                className={`flex items-start gap-3 p-3.5 rounded-xl border cursor-pointer transition-all ${
-                  active
-                    ? 'bg-[#c9a35b]/12 border-[#c9a35b] text-white'
-                    : 'bg-black/40 border-white/10 text-white/75 hover:border-white/25'
-                }`}
-              >
-                <input
-                  type="radio"
-                  name="displayMode"
-                  value={opt.value}
-                  checked={active}
-                  onChange={() => setDisplayMode(opt.value)}
-                  className="mt-1 accent-[#c9a35b]"
-                />
-                <div>
-                  <div className="text-sm font-semibold">{opt.title}</div>
-                  <div className="text-xs text-white/50 mt-0.5">{opt.desc}</div>
-                </div>
-              </label>
-            );
-          })}
-        </div>
-      </div>
-
       {/* Two Slot Editors */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <SlotEditorCard
@@ -516,18 +574,20 @@ export default function AdminHomeSpotlights() {
           placeholderPurpose="e.g. Just Landed · Limited Allocation"
           slotData={newSlot}
           products={products}
-          isModeAllowed={allowNew}
           uploading={uploadingSlot === 'new'}
           onToggle={() => setNewSlot((prev) => ({ ...prev, enabled: !prev.enabled }))}
           onPurposeChange={(val) => setNewSlot((prev) => ({ ...prev, purpose: val }))}
           onImageUpload={(file) => handleUploadImage('new', file)}
-          onImageClear={() => setNewSlot((prev) => ({ ...prev, imageUrl: '' }))}
-          onSelectProduct={(prod) =>
+          onImageClear={() => setNewSlot((prev) => ({ ...prev, imageUrl: '', mediaType: 'image' }))}
+          onUpdateProducts={(nextList) =>
             setNewSlot((prev) => ({
               ...prev,
-              productId: prod?._id || '',
-              productRefId: prod?.id || '',
-              product: prod || null,
+              products: nextList,
+              product: nextList[0] || null,
+              productIds: nextList.map((p) => p._id).filter(Boolean),
+              productRefIds: nextList.map((p) => p.id || String(p._id)).filter(Boolean),
+              productId: nextList[0]?._id || '',
+              productRefId: nextList[0]?.id || '',
             }))
           }
         />
@@ -539,18 +599,20 @@ export default function AdminHomeSpotlights() {
           placeholderPurpose="e.g. Festive Celebration Special"
           slotData={festiveSlot}
           products={products}
-          isModeAllowed={allowFestive}
           uploading={uploadingSlot === 'festive'}
           onToggle={() => setFestiveSlot((prev) => ({ ...prev, enabled: !prev.enabled }))}
           onPurposeChange={(val) => setFestiveSlot((prev) => ({ ...prev, purpose: val }))}
           onImageUpload={(file) => handleUploadImage('festive', file)}
-          onImageClear={() => setFestiveSlot((prev) => ({ ...prev, imageUrl: '' }))}
-          onSelectProduct={(prod) =>
+          onImageClear={() => setFestiveSlot((prev) => ({ ...prev, imageUrl: '', mediaType: 'image' }))}
+          onUpdateProducts={(nextList) =>
             setFestiveSlot((prev) => ({
               ...prev,
-              productId: prod?._id || '',
-              productRefId: prod?.id || '',
-              product: prod || null,
+              products: nextList,
+              product: nextList[0] || null,
+              productIds: nextList.map((p) => p._id).filter(Boolean),
+              productRefIds: nextList.map((p) => p.id || String(p._id)).filter(Boolean),
+              productId: nextList[0]?._id || '',
+              productRefId: nextList[0]?.id || '',
             }))
           }
         />
@@ -568,38 +630,46 @@ export default function AdminHomeSpotlights() {
             Nothing will be shown above Categories right now (enable a switch and add an image or product above).
           </div>
         ) : (
-          <div
-            className={`grid gap-3 ${
-              previewSlots.length === 2 ? 'grid-cols-2 max-w-md' : 'grid-cols-1 max-w-md'
-            }`}
-          >
+          <div className="space-y-5 max-w-md mx-auto">
             {previewSlots.map((slot) => (
-              <div
-                key={slot.key}
-                className="relative rounded-xl overflow-hidden border border-white/10 bg-[#161513] h-32 flex items-end"
-              >
-                {(slot.imageUrl || slot.product?.image) && (
-                  <img
-                    src={slot.imageUrl || slot.product?.image}
-                    alt={slot.purpose || slot.badge}
-                    className="absolute inset-0 w-full h-full object-cover opacity-80"
-                  />
-                )}
-                <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/45 to-transparent" />
-                <div className="relative p-3 w-full">
-                  <div className="text-[10px] uppercase tracking-wider text-[#d9ae5f] font-bold">
-                    {slot.badge}
+              <div key={slot.key} className="space-y-2.5">
+                <div className="flex items-center justify-center gap-3">
+                  <div className="flex-1 h-px bg-[#c9a35b]/40" />
+                  <span className="text-sm font-serif uppercase tracking-[0.14em] text-[#f0ece3] font-bold text-center">
+                    {slot.purpose || (slot.key === 'festive' ? 'Festive Selection' : 'New Arrival')}
+                  </span>
+                  <div className="flex-1 h-px bg-[#c9a35b]/40" />
+                </div>
+
+                <div className="relative rounded-2xl overflow-hidden border border-[#c9a35b]/30 bg-[#0c0b09] h-48 flex items-end shadow-xl">
+                  {(slot.imageUrl || slot.product?.image) &&
+                    (isVideoMedia(slot.imageUrl, slot.mediaType) ? (
+                      <video
+                        src={slot.imageUrl}
+                        autoPlay
+                        muted
+                        loop
+                        playsInline
+                        className="absolute inset-0 w-full h-full object-cover"
+                      />
+                    ) : (
+                      <img
+                        src={slot.imageUrl || slot.product?.image}
+                        alt={slot.purpose || slot.badge}
+                        className="absolute inset-0 w-full h-full object-cover"
+                      />
+                    ))}
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent" />
+                  <div className="relative px-4 py-3 w-full flex items-center justify-between gap-3">
+                    <div className="text-xs text-[#f4efe6] font-medium truncate">
+                      {(slot.products?.length || 0) > 1
+                        ? `${slot.products.length} Curated Bottles`
+                        : slot.products?.[0]?.name || slot.product?.name || ''}
+                    </div>
+                    <span className="shrink-0 text-[11px] font-bold text-[#e6c278] bg-black/75 border border-[#c9a35b]/50 rounded-full px-3 py-1">
+                      {(slot.products?.length || 0) > 1 ? 'View Collection →' : 'Explore →'}
+                    </span>
                   </div>
-                  {slot.purpose ? (
-                    <div className="text-xs text-white font-semibold truncate">
-                      {slot.purpose}
-                    </div>
-                  ) : null}
-                  {slot.product?.name ? (
-                    <div className="text-[11px] text-white/75 truncate">
-                      {slot.product.name}
-                    </div>
-                  ) : null}
                 </div>
               </div>
             ))}

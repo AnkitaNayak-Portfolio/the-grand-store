@@ -28,8 +28,7 @@ export default function AdminFinancials({ hideHeader = false }) {
   useEffect(() => {
     const fetchFinanceData = async () => {
       try {
-        const API_URL = import.meta.env.VITE_API_URL || '';
-        const res = await api.get(`${API_URL}/api/admin/finance?limit=2000`, {
+        const res = await api.get('/admin/finance?limit=2000', {
           headers: { Authorization: `Bearer ${user?.token}` }
         });
 

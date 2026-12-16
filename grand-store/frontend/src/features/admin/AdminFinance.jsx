@@ -15,9 +15,7 @@ export default function AdminFinance() {
   useEffect(() => {
     const fetchFinanceData = async () => {
       try {
-        const token = localStorage.getItem('token');
-        const API_URL = import.meta.env.VITE_API_URL || '';
-        const res = await api.get(`${API_URL}/api/admin/finance`);
+        const res = await api.get('/admin/finance');
         setMetrics(res.data.metrics);
         setTransactions(res.data.transactions);
       } catch (err) {
