@@ -16,6 +16,11 @@ const spotlightSlotSchema = new mongoose.Schema(
       trim: true,
       default: "",
     },
+    mediaType: {
+      type: String,
+      enum: ["image", "video"],
+      default: "image",
+    },
     productId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Product",
@@ -26,6 +31,18 @@ const spotlightSlotSchema = new mongoose.Schema(
       trim: true,
       default: "",
     },
+    productIds: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "Product",
+      },
+    ],
+    productRefIds: [
+      {
+        type: String,
+        trim: true,
+      },
+    ],
   },
   { _id: false }
 );
@@ -46,20 +63,26 @@ const homeSpotlightBannerSchema = new mongoose.Schema(
       type: spotlightSlotSchema,
       default: () => ({
         enabled: false,
-        purpose: "New Arrival",
+        purpose: "",
         imageUrl: "",
+        mediaType: "image",
         productId: null,
         productRefId: "",
+        productIds: [],
+        productRefIds: [],
       }),
     },
     festiveSlot: {
       type: spotlightSlotSchema,
       default: () => ({
         enabled: false,
-        purpose: "Festive Selection",
+        purpose: "",
         imageUrl: "",
+        mediaType: "image",
         productId: null,
         productRefId: "",
+        productIds: [],
+        productRefIds: [],
       }),
     },
   },
