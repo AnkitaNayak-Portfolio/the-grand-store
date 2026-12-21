@@ -3,6 +3,17 @@ import { useProducts } from '../context/ProductContext';
 
 const clean = (value) => String(value || '').trim();
 
+const WHISKY_STANDARD_SUBCATEGORIES = [
+  'Single Malt',
+  'Blended Scotch',
+  'Single Pot Still',
+  'Tennessee & American',
+  'Bourbon',
+  'Blended Malt & Blended',
+  'Irish Whiskey',
+  'Rye Whiskey',
+];
+
 const unique = (values) => [...new Set(values.map(clean).filter(Boolean))]
   .sort((left, right) => left.localeCompare(right));
 
@@ -50,6 +61,7 @@ export default function CatalogHierarchyFields({ formData, onChange, idPrefix })
   const { products } = useProducts();
   const category = clean(formData.type);
   const isWine = category.toLowerCase() === 'wine';
+  const isWhisky = ['whisky', 'whiskey'].includes(category.toLowerCase());
 
   const suggestions = useMemo(() => {
     const categoryProducts = products.filter((product) => (
@@ -64,11 +76,13 @@ export default function CatalogHierarchyFields({ formData, onChange, idPrefix })
 
     return {
       countries: unique(categoryProducts.map((product) => product.country)),
-      subcategories: unique(countryProducts.map((product) => product.subcategory)),
+      subcategories: isWhisky
+        ? WHISKY_STANDARD_SUBCATEGORIES
+        : unique(countryProducts.map((product) => product.subcategory)),
       brands: unique(subcategoryProducts.map((product) => product.brand)),
       sizes: unique(categoryProducts.map((product) => product.size))
     };
-  }, [category, formData.country, formData.subcategory, products]);
+  }, [category, formData.country, formData.subcategory, isWhisky, products]);
 
   return (
     <>
@@ -90,7 +104,7 @@ export default function CatalogHierarchyFields({ formData, onChange, idPrefix })
           value={formData.subcategory}
           onChange={onChange}
           options={suggestions.subcategories}
-          placeholder="e.g. Cabernet Sauvignon"
+          placeholder={isWhisky ? 'e.g. Single Malt' : 'e.g. Cabernet Sauvignon'}
           required={isWine}
         />
         <CatalogField
