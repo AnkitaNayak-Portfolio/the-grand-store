@@ -70,6 +70,49 @@ const getPayfastConfig = () => {
   };
 };
 
+const buildShopPayfastPayload = (req, order, isMobile = false) => {
+  const config = getPayfastConfig();
+  const frontendUrl = getFrontendUrl(req);
+  const backendUrl = getBackendUrl(req);
+
+  const customerName = order.user?.name || order.guestInfo?.name || order.shippingAddress?.name || order.shippingAddress?.fullName || 'Guest Customer';
+  const customerEmail = order.user?.email || order.guestInfo?.email || order.shippingAddress?.email || 'customer@grandstoreglobal.com';
+  const nameParts = customerName.trim().split(/\s+/);
+
+  let returnUrl = order.isGuest
+    ? `${frontendUrl}/order-success/${order._id}?payment=success&guest=true${order.guestAccessToken ? `&token=${order.guestAccessToken}` : ''}`
+    : `${frontendUrl}/customer/order/${order._id}?payment=success`;
+  let cancelUrl = order.isGuest
+    ? `${frontendUrl}/order-success/${order._id}?payment=cancel&guest=true${order.guestAccessToken ? `&token=${order.guestAccessToken}` : ''}`
+    : `${frontendUrl}/customer/order/${order._id}?payment=cancel`;
+
+  if (isMobile) {
+    returnUrl = `${backendUrl}/api/payfast/mobile-return?type=shop&orderId=${order._id}&status=success`;
+    cancelUrl = `${backendUrl}/api/payfast/mobile-return?type=shop&orderId=${order._id}&status=cancel`;
+  }
+
+  const data = {
+    merchant_id: config.merchant_id,
+    merchant_key: config.merchant_key,
+    return_url: returnUrl,
+    cancel_url: cancelUrl,
+    notify_url: `${backendUrl}/api/payfast/itn`,
+    name_first: nameParts[0] || 'Customer',
+    name_last: nameParts.slice(1).join(' ') || 'Guest',
+    email_address: customerEmail,
+    m_payment_id: `SHP-${order._id}`,
+    amount: order.totalPrice.toFixed(2),
+    item_name: `Order ${order.orderId}`,
+  };
+
+  data.signature = generateSignature(data, config.passphrase);
+  return {
+    url: config.url,
+    data,
+    mobileLaunchUrl: isMobile ? `${backendUrl}/api/payfast/mobile-checkout?type=shop&orderId=${order._id}` : null,
+  };
+};
+
 // @desc    Generate PayFast payload for a Shop Order
 // @route   POST /api/payfast/generate-shop
 // @access  Private
@@ -92,47 +135,88 @@ exports.generateShopPayment = async (req, res) => {
       await order.save();
     }
 
-    const config = getPayfastConfig();
-    const frontendUrl = getFrontendUrl(req);
-    const backendUrl = getBackendUrl(req);
-
-    const customerName = order.user?.name || order.guestInfo?.name || order.shippingAddress?.name || order.shippingAddress?.fullName || 'Guest Customer';
-    const customerEmail = order.user?.email || order.guestInfo?.email || order.shippingAddress?.email || 'customer@grandstoreglobal.com';
-    const nameParts = customerName.trim().split(/\s+/);
-
-    let returnUrl = order.isGuest 
-      ? `${frontendUrl}/order-success/${order._id}?payment=success&guest=true${order.guestAccessToken ? `&token=${order.guestAccessToken}` : ''}`
-      : `${frontendUrl}/customer/order/${order._id}?payment=success`;
-    let cancelUrl = order.isGuest
-      ? `${frontendUrl}/order-success/${order._id}?payment=cancel&guest=true${order.guestAccessToken ? `&token=${order.guestAccessToken}` : ''}`
-      : `${frontendUrl}/customer/order/${order._id}?payment=cancel`;
-
-    if (isMobile) {
-      returnUrl = `${backendUrl}/api/payfast/mobile-return?type=shop&orderId=${order._id}&status=success`;
-      cancelUrl = `${backendUrl}/api/payfast/mobile-return?type=shop&orderId=${order._id}&status=cancel`;
-    }
-    
-    const data = {
-      merchant_id: config.merchant_id,
-      merchant_key: config.merchant_key,
-      return_url: returnUrl,
-      cancel_url: cancelUrl,
-      notify_url: `${backendUrl}/api/payfast/itn`,
-      name_first: nameParts[0] || 'Customer',
-      name_last: nameParts.slice(1).join(' ') || 'Guest',
-      email_address: customerEmail,
-      m_payment_id: `SHP-${order._id}`,
-      amount: order.totalPrice.toFixed(2),
-      item_name: `Order ${order.orderId}`
-    };
-
-    const signature = generateSignature(data, config.passphrase);
-    data.signature = signature;
-    
-    res.json({ url: config.url, data });
+    const payload = buildShopPayfastPayload(req, order, Boolean(isMobile));
+    res.json(payload);
   } catch (error) {
     console.error('Error generating PayFast shop payment:', error);
     res.status(500).json({ message: 'Server error', error: error.message });
+  }
+};
+
+// @desc    Auto-submitting HTML POST bridge so mobile browsers (Chrome/Custom Tabs) can launch PayFast with Google Pay
+// @route   GET /api/payfast/mobile-checkout
+// @access  Public
+exports.mobileCheckoutBridge = async (req, res) => {
+  try {
+    const type = String(req.query.type || 'shop').toLowerCase();
+    const orderId = req.query.orderId || req.query.id;
+
+    if (type !== 'shop' || !orderId) {
+      return res.status(400).send('Invalid mobile PayFast launch request');
+    }
+
+    let order = null;
+    if (mongoose.Types.ObjectId.isValid(orderId)) {
+      order = await Order.findById(orderId).populate('user', 'name email');
+    }
+    if (!order) {
+      order = await Order.findOne({ $or: [{ orderId }, { invoiceNumber: orderId }] }).populate('user', 'name email');
+    }
+
+    if (!order) return res.status(404).send('Order not found');
+    if (order.isPaid) {
+      return res.redirect(`grandstore://checkout?payfastStatus=success&type=shop&orderId=${encodeURIComponent(order._id.toString())}`);
+    }
+
+    if (order.paymentStatus === 'Cancelled' || order.paymentStatus === 'Failed') {
+      order.paymentStatus = 'Pending';
+      await order.save();
+    }
+
+    const { url, data } = buildShopPayfastPayload(req, order, true);
+    const escapeAttr = (value) =>
+      String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/"/g, '&quot;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+
+    const hiddenInputs = Object.entries(data)
+      .filter(([, value]) => value !== undefined && value !== null && value !== '')
+      .map(([key, value]) => `<input type="hidden" name="${escapeAttr(key)}" value="${escapeAttr(value)}" />`)
+      .join('\n');
+
+    res.set('Content-Type', 'text/html');
+    return res.send(`<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Redirecting to PayFast • The Grand Store</title>
+  <style>
+    body { background: #0c0b0a; color: #f5c242; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 24px; text-align: center; }
+    .btn { margin-top: 16px; background: #c9a45c; color: #0c0b0a; border: none; padding: 12px 20px; border-radius: 10px; font-weight: 700; font-size: 14px; cursor: pointer; }
+    p { color: #b8b2a8; font-size: 13px; max-width: 300px; line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <h2>THE GRAND STORE</h2>
+  <p>Connecting securely to PayFast...</p>
+  <form id="pfBridgeForm" action="${escapeAttr(url)}" method="POST">
+    ${hiddenInputs}
+    <noscript><button class="btn" type="submit">Continue to PayFast</button></noscript>
+  </form>
+  <script>
+    window.onload = function() {
+      var form = document.getElementById('pfBridgeForm');
+      if (form) form.submit();
+    };
+  </script>
+</body>
+</html>`);
+  } catch (error) {
+    console.error('Error in mobileCheckoutBridge:', error);
+    return res.status(500).send('Could not initialize PayFast checkout');
   }
 };
 
@@ -850,6 +934,26 @@ exports.mobileReturnHandler = async (req, res) => {
       vendorId: vendorId || null,
     });
 
+    const deepLinkParams = new URLSearchParams({
+      payfastStatus: isSuccess ? 'success' : 'cancel',
+      type: type || 'shop',
+    });
+    if (orderId) deepLinkParams.set('orderId', orderId);
+    if (auctionId) deepLinkParams.set('auctionId', auctionId);
+    if (bookingId) deepLinkParams.set('bookingId', bookingId);
+    if (depositId) deepLinkParams.set('depositId', depositId);
+    if (vendorId) deepLinkParams.set('vendorId', vendorId);
+
+    const deepLinkRoute =
+      type === 'auction'
+        ? 'lot'
+        : type === 'deposit'
+        ? 'vip-checkout'
+        : type === 'event'
+        ? 'tickets'
+        : 'checkout';
+    const deepLinkUrl = `grandstore://${deepLinkRoute}?${deepLinkParams.toString()}`;
+
     const html = `<!DOCTYPE html>
 <html>
 <head>
@@ -897,23 +1001,34 @@ exports.mobileReturnHandler = async (req, res) => {
       margin: 0 0 20px;
       line-height: 1.5;
     }
+    .return-btn {
+      display: inline-block;
+      background: #c9a45c;
+      color: #0c0b0a;
+      text-decoration: none;
+      padding: 13px 22px;
+      border-radius: 12px;
+      font-weight: 800;
+      font-size: 14px;
+    }
   </style>
 </head>
 <body>
   <div class="badge">${isSuccess ? '✓' : '✕'}</div>
   <h2>${isSuccess ? 'Payment Successful' : 'Payment Cancelled'}</h2>
   <p>${isSuccess ? 'Returning securely to The Grand Store application...' : 'Returning to checkout...'}</p>
+  <a class="return-btn" href="${deepLinkUrl}">Return to The Grand Store</a>
   <script>
     (function() {
       var messageData = ${payload};
       if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
         window.ReactNativeWebView.postMessage(JSON.stringify(messageData));
-      }
-      setTimeout(function() {
-        if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+        setTimeout(function() {
           window.ReactNativeWebView.postMessage(JSON.stringify(messageData));
-        }
-      }, 300);
+        }, 300);
+      } else {
+        window.location.href = ${JSON.stringify(deepLinkUrl)};
+      }
     })();
   </script>
 </body>

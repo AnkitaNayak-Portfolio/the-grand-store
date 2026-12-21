@@ -11,6 +11,7 @@ router.post('/generate-vendor', protect, payfastController.generateVendorPayment
 router.post('/generate-maintenance', protect, payfastController.generateMaintenancePayment);
 router.post('/confirm-order', optionalAuth, payfastController.confirmOrderPayment);
 router.post('/cancel-payment', optionalAuth, payfastController.cancelPayment);
+router.get('/mobile-checkout', payfastController.mobileCheckoutBridge);
 router.get('/mobile-return', payfastController.mobileReturnHandler);
 // PayFast posts ITNs as application/x-www-form-urlencoded form data, not JSON.
 // Keep this parser on the public callback route so req.body contains the
