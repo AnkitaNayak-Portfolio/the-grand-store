@@ -1,15 +1,39 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Plus, Edit2, Trash2, Search, AlertTriangle, Layers, X, Upload, Image as ImageIcon } from 'lucide-react';
 import api from '../../api';
+import { useProducts } from '../../context/ProductContext';
+
+const WHISKY_SUBCATEGORY_DEFAULTS = [
+  'Single Malt',
+  'Blended Scotch',
+  'Single Pot Still',
+  'Tennessee & American',
+  'Bourbon',
+  'Blended Malt & Blended',
+  'Irish Whiskey',
+  'Rye Whiskey',
+];
+
+const WINE_SUBCATEGORY_DEFAULTS = [
+  'Red Wine',
+  'White Wine',
+  'Rose Wine',
+  'Sparkling Wine',
+  'Fortified Wine',
+];
 
 export default function AdminCategories() {
+  const { products } = useProducts();
   const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [formData, setFormData] = useState({ id: null, name: '', description: '', isActive: true, image: '', imageUrl: '', imagePublicId: '', brandLogos: [] });
+  const [formData, setFormData] = useState({ id: null, name: '', description: '', isActive: true, image: '', imageUrl: '', imagePublicId: '', brandLogos: [], subcategoryImages: [] });
   const [uploadingImage, setUploadingImage] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
+  const [uploadingSubcategory, setUploadingSubcategory] = useState('');
+  const [newSubcategoryName, setNewSubcategoryName] = useState('');
+  const [customSubcategoryNames, setCustomSubcategoryNames] = useState([]);
   const [message, setMessage] = useState('');
 
   const fetchCategories = async () => {
@@ -29,7 +53,9 @@ export default function AdminCategories() {
   }, []);
 
   const openAddModal = () => {
-    setFormData({ id: null, name: '', description: '', isActive: true, image: '', imageUrl: '', imagePublicId: '', brandLogos: [] });
+    setFormData({ id: null, name: '', description: '', isActive: true, image: '', imageUrl: '', imagePublicId: '', brandLogos: [], subcategoryImages: [] });
+    setCustomSubcategoryNames([]);
+    setNewSubcategoryName('');
     setMessage('');
     setIsModalOpen(true);
   };
@@ -44,8 +70,11 @@ export default function AdminCategories() {
       image: imgUrl,
       imageUrl: imgUrl,
       imagePublicId: category.image?.public_id || '',
-      brandLogos: category.brandLogos || []
+      brandLogos: category.brandLogos || [],
+      subcategoryImages: Array.isArray(category.subcategoryImages) ? category.subcategoryImages : [],
     });
+    setCustomSubcategoryNames([]);
+    setNewSubcategoryName('');
     setMessage('');
     setIsModalOpen(true);
   };
@@ -142,6 +171,94 @@ export default function AdminCategories() {
     });
   };
 
+  const handleSubcategoryImageUpload = async (subName, e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setMessage('Please select a valid image file');
+      return;
+    }
+
+    const data = new FormData();
+    data.append('image', file);
+    setUploadingSubcategory(subName);
+    setMessage('');
+    try {
+      const res = await api.post('/categories/upload', data, {
+        headers: { 'Content-Type': 'multipart/form-data' }
+      });
+      setFormData(prev => {
+        const current = Array.isArray(prev.subcategoryImages) ? prev.subcategoryImages : [];
+        const filteredList = current.filter(item => item.name.toLowerCase() !== subName.toLowerCase());
+        return {
+          ...prev,
+          subcategoryImages: [
+            ...filteredList,
+            { name: subName, url: res.data.url, public_id: res.data.public_id || '' }
+          ]
+        };
+      });
+    } catch (error) {
+      setMessage(error.response?.data?.message || `Error uploading image for ${subName}`);
+    } finally {
+      setUploadingSubcategory('');
+      e.target.value = null;
+    }
+  };
+
+  const removeSubcategoryImage = (subName) => {
+    setFormData(prev => ({
+      ...prev,
+      subcategoryImages: (prev.subcategoryImages || []).filter(
+        item => item.name.toLowerCase() !== subName.toLowerCase()
+      )
+    }));
+  };
+
+  const handleAddCustomSubcategory = () => {
+    const trimmed = newSubcategoryName.trim();
+    if (!trimmed) return;
+    setCustomSubcategoryNames(prev => (
+      prev.some(n => n.toLowerCase() === trimmed.toLowerCase()) ? prev : [...prev, trimmed]
+    ));
+    setNewSubcategoryName('');
+  };
+
+  const subcategoryOptions = useMemo(() => {
+    const catLower = String(formData.name || '').trim().toLowerCase();
+    const isWhiskyCat = catLower === 'whisky' || catLower === 'whiskey';
+    const isWineCat = catLower === 'wine';
+
+    const names = [];
+    const seen = new Set();
+    const pushName = (val) => {
+      const cleaned = String(val || '').trim();
+      if (!cleaned) return;
+      const key = cleaned.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      names.push(cleaned);
+    };
+
+    if (isWhiskyCat) WHISKY_SUBCATEGORY_DEFAULTS.forEach(pushName);
+    if (isWineCat) WINE_SUBCATEGORY_DEFAULTS.forEach(pushName);
+
+    (formData.subcategoryImages || []).forEach(item => pushName(item.name));
+    customSubcategoryNames.forEach(pushName);
+
+    if (catLower && !isWineCat) {
+      (products || []).forEach(p => {
+        const pCat = String(p?.category || p?.type || '').trim().toLowerCase();
+        const matchesCat = isWhiskyCat ? (pCat === 'whisky' || pCat === 'whiskey') : pCat === catLower;
+        if (matchesCat && p?.subcategory) {
+          pushName(p.subcategory);
+        }
+      });
+    }
+
+    return names;
+  }, [formData.name, formData.subcategoryImages, customSubcategoryNames, products]);
+
   const filtered = categories.filter(c => 
     c.name.toLowerCase().includes(search.toLowerCase())
   );
@@ -203,6 +320,11 @@ export default function AdminCategories() {
                         </div>
                       )}
                       <span className="text-sm text-[var(--color-ivory)] font-serif font-medium">{c.name}</span>
+                      {Array.isArray(c.subcategoryImages) && c.subcategoryImages.length > 0 && (
+                        <span className="px-2 py-0.5 text-[10px] uppercase tracking-wider rounded-full bg-[#c9a35b]/15 text-[#e1bd70] border border-[#c9a35b]/30">
+                          {c.subcategoryImages.length} Subcategory {c.subcategoryImages.length === 1 ? 'Photo' : 'Photos'}
+                        </span>
+                      )}
                     </div>
                   </td>
                   <td className="py-4 px-6 text-sm text-[var(--color-ivory-muted)]">{c.slug}</td>
@@ -228,7 +350,7 @@ export default function AdminCategories() {
 
       {isModalOpen && (
         <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4">
-          <div className="bg-[#111] border border-white/10 p-6 rounded-xl w-full max-w-md relative">
+          <div className="bg-[#111] border border-white/10 p-6 rounded-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto relative">
             <h2 className="text-2xl font-serif text-white mb-6">{formData.id ? "Edit Category" : "Add New Category"}</h2>
             {message && <p className="text-yellow-500 text-sm mb-4"><AlertTriangle className="inline mr-1" size={14}/>{message}</p>}
             <form onSubmit={handleSubmit} className="flex flex-col gap-4">
@@ -290,6 +412,105 @@ export default function AdminCategories() {
                   </div>
                 </div>
               </div>
+              <div className="border-t border-white/10 pt-4">
+                <div className="flex items-center justify-between mb-2">
+                  <label className="block text-xs uppercase tracking-widest text-gray-400">
+                    Subcategory Card Images
+                  </label>
+                  <span className="text-[10px] text-white/40">
+                    Used in mobile home showcase (with app fallback)
+                  </span>
+                </div>
+
+                <div className="space-y-2.5 bg-black/40 border border-white/10 rounded-lg p-3 max-h-64 overflow-y-auto">
+                  {subcategoryOptions.length === 0 ? (
+                    <p className="text-xs text-white/40">
+                      No subcategories found for this category yet. Add one below to upload a custom image.
+                    </p>
+                  ) : (
+                    subcategoryOptions.map((subName) => {
+                      const entry = (formData.subcategoryImages || []).find(
+                        (item) => item.name.toLowerCase() === subName.toLowerCase()
+                      );
+                      const isUploadingThis = uploadingSubcategory === subName;
+                      return (
+                        <div
+                          key={subName}
+                          className="flex items-center justify-between gap-3 bg-white/[0.03] border border-white/10 rounded-lg px-3 py-2"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            {entry?.url ? (
+                              <img
+                                src={entry.url}
+                                alt={subName}
+                                className="w-11 h-11 rounded-lg object-cover border border-[#c9a35b]/40 shrink-0"
+                              />
+                            ) : (
+                              <div className="w-11 h-11 rounded-lg bg-white/5 border border-dashed border-white/20 flex items-center justify-center text-white/25 shrink-0">
+                                <ImageIcon size={15} />
+                              </div>
+                            )}
+                            <div className="min-w-0">
+                              <div className="text-xs font-medium text-white truncate">{subName}</div>
+                              <div className="text-[10px] text-white/40">
+                                {entry?.url ? 'Custom Admin photo' : 'Using app default fallback'}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <label
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-semibold uppercase tracking-wider cursor-pointer transition-colors ${
+                                isUploadingThis
+                                  ? 'bg-white/10 text-white/40 cursor-not-allowed'
+                                  : 'bg-[var(--color-gold)]/20 hover:bg-[var(--color-gold)]/30 text-[#e1bd70] border border-[var(--color-gold)]/40'
+                              }`}
+                            >
+                              <Upload size={12} />
+                              {isUploadingThis ? 'Uploading...' : entry?.url ? 'Replace' : 'Upload'}
+                              <input
+                                type="file"
+                                accept="image/*"
+                                onChange={(e) => handleSubcategoryImageUpload(subName, e)}
+                                disabled={Boolean(uploadingSubcategory)}
+                                className="hidden"
+                              />
+                            </label>
+                            {entry?.url && (
+                              <button
+                                type="button"
+                                onClick={() => removeSubcategoryImage(subName)}
+                                className="p-1.5 rounded-md bg-red-500/10 text-red-400 hover:bg-red-500/20 transition-colors"
+                                title="Remove custom image"
+                              >
+                                <X size={13} />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2 mt-2.5">
+                  <input
+                    type="text"
+                    value={newSubcategoryName}
+                    onChange={(e) => setNewSubcategoryName(e.target.value)}
+                    placeholder="Add custom subcategory name..."
+                    className="flex-1 bg-black border border-white/10 rounded px-3 py-1.5 text-xs text-white outline-none focus:border-[var(--color-gold)]"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddCustomSubcategory}
+                    className="px-3 py-1.5 rounded bg-white/10 hover:bg-white/20 text-xs text-white font-semibold uppercase tracking-wider transition-colors"
+                  >
+                    Add
+                  </button>
+                </div>
+              </div>
+
               <div className="flex items-center gap-2 mt-2">
                 <input type="checkbox" id="isActive" checked={formData.isActive} onChange={e => setFormData({...formData, isActive: e.target.checked})} className="accent-[var(--color-gold)]" />
                 <label htmlFor="isActive" className="text-sm text-white">Active (Visible in Store)</label>
