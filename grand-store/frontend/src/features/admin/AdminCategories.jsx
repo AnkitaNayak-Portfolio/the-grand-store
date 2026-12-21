@@ -438,21 +438,23 @@ export default function AdminCategories() {
                           key={subName}
                           className="flex items-center justify-between gap-3 bg-white/[0.03] border border-white/10 rounded-lg px-3 py-2"
                         >
-                          <div className="flex items-center gap-3 min-w-0">
+                          <div className="flex items-center gap-3 flex-1 min-w-0">
                             {entry?.url ? (
-                              <img
-                                src={entry.url}
-                                alt={subName}
-                                className="w-11 h-11 rounded-lg object-cover border border-[#c9a35b]/40 shrink-0"
-                              />
+                              <div className="w-11 h-11 rounded-lg overflow-hidden border border-[#c9a35b]/40 shrink-0 bg-black">
+                                <img
+                                  src={entry.url}
+                                  alt={subName}
+                                  className="w-full h-full object-cover"
+                                />
+                              </div>
                             ) : (
                               <div className="w-11 h-11 rounded-lg bg-white/5 border border-dashed border-white/20 flex items-center justify-center text-white/25 shrink-0">
                                 <ImageIcon size={15} />
                               </div>
                             )}
-                            <div className="min-w-0">
+                            <div className="flex-1 min-w-0">
                               <div className="text-xs font-medium text-white truncate">{subName}</div>
-                              <div className="text-[10px] text-white/40">
+                              <div className="text-[10px] text-white/40 truncate">
                                 {entry?.url ? 'Custom Admin photo' : 'Using app default fallback'}
                               </div>
                             </div>
