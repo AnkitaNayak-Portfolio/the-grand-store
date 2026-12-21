@@ -29,7 +29,8 @@ const sanitizeSubcategoryImages = (items) => {
 const getCategories = async (req, res) => {
   try {
     const cacheKey = 'categories_all';
-    const cachedData = getCache(cacheKey);
+    const skipCache = Boolean(req.query.fresh || req.query.t);
+    const cachedData = skipCache ? null : getCache(cacheKey);
     if (cachedData) {
       return res.json(cachedData);
     }
@@ -125,7 +126,7 @@ const getCategories = async (req, res) => {
         };
       });
 
-    setCache(cacheKey, { status: 1, data }, 300); // cache for 5 minutes
+    setCache(cacheKey, { status: 1, data }, 10); // short 10s cache so Admin updates appear right away
 
     res.status(200).json({ status: 1, data });
   } catch (error) {
