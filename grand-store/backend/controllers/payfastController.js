@@ -186,7 +186,12 @@ exports.mobileCheckoutBridge = async (req, res) => {
       .map(([key, value]) => `<input type="hidden" name="${escapeAttr(key)}" value="${escapeAttr(value)}" />`)
       .join('\n');
 
-    res.set('Content-Type', 'text/html');
+    // Clear Helmet's default CSP (`script-src 'self'`, `form-action 'self'`) so the inline
+    // bridge script can submit the POST form externally to PayFast without blocking.
+    res.removeHeader('Content-Security-Policy');
+    res.removeHeader('Content-Security-Policy-Report-Only');
+    res.set('Content-Type', 'text/html; charset=utf-8');
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     return res.send(`<!DOCTYPE html>
 <html>
 <head>
@@ -194,9 +199,10 @@ exports.mobileCheckoutBridge = async (req, res) => {
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Redirecting to PayFast • The Grand Store</title>
   <style>
-    body { background: #0c0b0a; color: #f5c242; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 24px; text-align: center; }
-    .btn { margin-top: 16px; background: #c9a45c; color: #0c0b0a; border: none; padding: 12px 20px; border-radius: 10px; font-weight: 700; font-size: 14px; cursor: pointer; }
-    p { color: #b8b2a8; font-size: 13px; max-width: 300px; line-height: 1.5; }
+    body { background: #0c0b0a; color: #f5f2eb; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 24px; text-align: center; box-sizing: border-box; }
+    h2 { color: #f5c242; font-size: 20px; letter-spacing: 1.5px; margin: 0 0 10px; }
+    p { color: #b8b2a8; font-size: 13px; max-width: 300px; line-height: 1.5; margin: 0 0 18px; }
+    .btn { background: #c9a45c; color: #0c0b0a; border: none; padding: 13px 24px; border-radius: 10px; font-weight: 700; font-size: 14px; cursor: pointer; }
   </style>
 </head>
 <body>
@@ -204,13 +210,16 @@ exports.mobileCheckoutBridge = async (req, res) => {
   <p>Connecting securely to PayFast...</p>
   <form id="pfBridgeForm" action="${escapeAttr(url)}" method="POST">
     ${hiddenInputs}
-    <noscript><button class="btn" type="submit">Continue to PayFast</button></noscript>
+    <button class="btn" type="submit">Continue to PayFast</button>
   </form>
   <script>
-    window.onload = function() {
+    (function() {
       var form = document.getElementById('pfBridgeForm');
-      if (form) form.submit();
-    };
+      if (!form) return;
+      try {
+        form.submit();
+      } catch (e) {}
+    })();
   </script>
 </body>
 </html>`);
@@ -1034,7 +1043,11 @@ exports.mobileReturnHandler = async (req, res) => {
 </body>
 </html>`;
 
-    res.set('Content-Type', 'text/html');
+    // Clear Helmet's default CSP so the return script can invoke the grandstore:// deep link or postMessage.
+    res.removeHeader('Content-Security-Policy');
+    res.removeHeader('Content-Security-Policy-Report-Only');
+    res.set('Content-Type', 'text/html; charset=utf-8');
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     res.send(html);
   } catch (err) {
     console.error('Error in mobileReturnHandler:', err);

@@ -190,6 +190,19 @@ const userSchema = new mongoose.Schema({
     branchCode: { type: String },
     updatedAt: { type: Date }
   },
+  savedAddresses: [{
+    label: { type: String, default: 'Home', trim: true },
+    fullName: { type: String, default: '', trim: true },
+    phone: { type: String, default: '', trim: true },
+    phoneCountry: { type: String, default: 'ZA', trim: true },
+    address: { type: String, required: true, trim: true },
+    city: { type: String, required: true, trim: true },
+    postalCode: { type: String, default: '', trim: true },
+    country: { type: String, default: 'South Africa', trim: true },
+    lat: { type: Number, default: null },
+    lng: { type: Number, default: null },
+    updatedAt: { type: Date, default: Date.now }
+  }],
   lastBirthdayEmailSentYear: {
     type: Number
   },

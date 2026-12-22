@@ -770,6 +770,149 @@ const updateCustomerBankDetails = async (req, res) => {
   }
 };
 
+const isValidSavedDoorAddress = (entry) => {
+  const street = String(entry?.address || '').trim();
+  const city = String(entry?.city || '').trim();
+  if (!street || !city) return false;
+  const lower = street.toLowerCase();
+  return (
+    lower !== 'collection address' &&
+    !lower.startsWith('pudo locker') &&
+    !lower.startsWith('pickup:')
+  );
+};
+
+const buildSavedAddressSignature = (entry) =>
+  [
+    String(entry?.address || '').trim().toLowerCase(),
+    String(entry?.city || '').trim().toLowerCase(),
+    String(entry?.postalCode || '').trim().toLowerCase(),
+    String(entry?.country || 'South Africa').trim().toLowerCase(),
+  ].join('|');
+
+// @desc    Get saved delivery addresses (seeded from real past orders if empty)
+// @route   GET /api/auth/addresses
+// @access  Private
+const getSavedAddresses = async (req, res) => {
+  try {
+    const user = await User.findById(req.user._id).select('savedAddresses');
+    if (!user) return res.status(404).json({ message: 'User not found' });
+
+    let addresses = Array.isArray(user.savedAddresses) ? [...user.savedAddresses] : [];
+
+    // Seed once from real door-delivery orders belonging to this user
+    if (addresses.length === 0) {
+      const Order = require('../models/Order');
+      const pastOrders = await Order.find({ user: req.user._id })
+        .sort({ createdAt: -1 })
+        .limit(12)
+        .select('shippingAddress deliveryPreference createdAt')
+        .lean();
+
+      const seen = new Set();
+      const seeded = [];
+      for (const ord of pastOrders) {
+        if (ord?.deliveryPreference && ord.deliveryPreference !== 'home') continue;
+        const sa = ord?.shippingAddress;
+        if (!isValidSavedDoorAddress(sa)) continue;
+        const sig = buildSavedAddressSignature(sa);
+        if (seen.has(sig)) continue;
+        seen.add(sig);
+        seeded.push({
+          label: 'Home',
+          fullName: String(sa.fullName || sa.name || '').trim(),
+          phone: String(sa.phone || '').trim(),
+          phoneCountry: String(sa.phoneCountry || 'ZA').trim(),
+          address: String(sa.address).trim(),
+          city: String(sa.city).trim(),
+          postalCode: String(sa.postalCode || '').trim(),
+          country: String(sa.country || 'South Africa').trim(),
+          lat: typeof sa.lat === 'number' ? sa.lat : null,
+          lng: typeof sa.lng === 'number' ? sa.lng : null,
+          updatedAt: ord.createdAt || new Date(),
+        });
+        if (seeded.length >= 6) break;
+      }
+
+      if (seeded.length > 0) {
+        user.savedAddresses = seeded;
+        await user.save();
+        addresses = user.savedAddresses;
+      }
+    }
+
+    res.json({ addresses });
+  } catch (error) {
+    console.error('Get Saved Addresses Error:', error);
+    res.status(500).json({ message: 'Failed to load saved addresses' });
+  }
+};
+
+// @desc    Save or update a delivery address on the user's account
+// @route   POST /api/auth/addresses
+// @access  Private
+const upsertSavedAddress = async (req, res) => {
+  try {
+    const entry = req.body || {};
+    if (!isValidSavedDoorAddress(entry)) {
+      return res.status(400).json({ message: 'Valid street address and city are required.' });
+    }
+
+    const user = await User.findById(req.user._id).select('savedAddresses');
+    if (!user) return res.status(404).json({ message: 'User not found' });
+
+    const nextEntry = {
+      label: String(entry.label || 'Home').trim() || 'Home',
+      fullName: String(entry.fullName || '').trim(),
+      phone: String(entry.phone || '').trim(),
+      phoneCountry: String(entry.phoneCountry || 'ZA').trim() || 'ZA',
+      address: String(entry.address).trim(),
+      city: String(entry.city).trim(),
+      postalCode: String(entry.postalCode || '').trim(),
+      country: String(entry.country || 'South Africa').trim() || 'South Africa',
+      lat: typeof entry.lat === 'number' ? entry.lat : null,
+      lng: typeof entry.lng === 'number' ? entry.lng : null,
+      updatedAt: new Date(),
+    };
+
+    const sig = buildSavedAddressSignature(nextEntry);
+    const existing = Array.isArray(user.savedAddresses) ? user.savedAddresses : [];
+    const filtered = existing.filter((item) => {
+      if (entry._id && String(item._id) === String(entry._id)) return false;
+      return buildSavedAddressSignature(item) !== sig;
+    });
+
+    user.savedAddresses = [nextEntry, ...filtered].slice(0, 8);
+    await user.save();
+
+    res.json({ addresses: user.savedAddresses });
+  } catch (error) {
+    console.error('Save Address Error:', error);
+    res.status(500).json({ message: 'Failed to save address' });
+  }
+};
+
+// @desc    Remove a saved delivery address
+// @route   DELETE /api/auth/addresses/:addressId
+// @access  Private
+const deleteSavedAddress = async (req, res) => {
+  try {
+    const user = await User.findById(req.user._id).select('savedAddresses');
+    if (!user) return res.status(404).json({ message: 'User not found' });
+
+    const targetId = String(req.params.addressId || '');
+    user.savedAddresses = (user.savedAddresses || []).filter(
+      (item) => String(item._id) !== targetId
+    );
+    await user.save();
+
+    res.json({ addresses: user.savedAddresses });
+  } catch (error) {
+    console.error('Delete Address Error:', error);
+    res.status(500).json({ message: 'Failed to remove address' });
+  }
+};
+
 // @desc    Get customer unified calendar activities (Orders, Deliveries, Tickets, Auctions, Birthday)
 // @route   GET /api/auth/calendar-activities
 // @access  Private
@@ -1913,6 +2056,9 @@ module.exports = {
   getReferralSummary,
   getCustomerBankDetails,
   updateCustomerBankDetails,
+  getSavedAddresses,
+  upsertSavedAddress,
+  deleteSavedAddress,
   getCustomerCalendarActivities,
   testBirthdayEmail,
   sendOtp,
