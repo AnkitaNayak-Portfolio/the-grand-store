@@ -48,6 +48,14 @@ const productSchema = new mongoose.Schema(
     price: {
       type: String,
     },
+    offer_price: {
+      type: Number,
+      default: null,
+    },
+    offer_active: {
+      type: Boolean,
+      default: false,
+    },
     image: String,
     imageSource: String,
     imageSourceUrl: String,

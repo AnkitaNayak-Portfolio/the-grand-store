@@ -4,6 +4,7 @@ const {
   registerUser, loginUser, adminLogin, logoutUser, getUserProfile, updateUserProfile, 
   deleteUserProfile, googleAuth, getReferralSummary, verifyEmail, 
   forgotPassword, resetPassword, getCustomerBankDetails, updateCustomerBankDetails,
+  getSavedAddresses, upsertSavedAddress, deleteSavedAddress,
   getCustomerCalendarActivities, testBirthdayEmail,
   sendOtp, verifyOtp, sendEmailOtp, verifyEmailOtp, sendMagicLink, verifyMagicLink, appleAuth, convertGuestToAccount, checkGuestEmail
 } = require('../controllers/authController');
@@ -32,6 +33,9 @@ router.put('/profile', protect, updateUserProfile);
 router.delete('/profile', protect, deleteUserProfile);
 router.get('/banking', protect, getCustomerBankDetails);
 router.put('/banking', protect, updateCustomerBankDetails);
+router.get('/addresses', protect, getSavedAddresses);
+router.post('/addresses', protect, upsertSavedAddress);
+router.delete('/addresses/:addressId', protect, deleteSavedAddress);
 router.get('/calendar-activities', protect, getCustomerCalendarActivities);
 router.post('/test-birthday-email', protect, testBirthdayEmail);
 
