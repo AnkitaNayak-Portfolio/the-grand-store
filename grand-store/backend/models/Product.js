@@ -59,6 +59,27 @@ const productSchema = new mongoose.Schema(
     image: String,
     imageSource: String,
     imageSourceUrl: String,
+    // Internal Supplier / Source Tracking (Admin Panel & Admin Emails ONLY — never exposed publicly)
+    supplierName: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+    supplierUrl: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+    supplierSku: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+    supplierNotes: {
+      type: String,
+      trim: true,
+      default: "",
+    },
     imageSyncedAt: Date,
     originalImage: String,
     backgroundRemovalStatus: {

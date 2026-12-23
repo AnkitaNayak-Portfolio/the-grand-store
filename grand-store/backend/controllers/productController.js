@@ -7,6 +7,7 @@ const { computeCaseSummary, DEFAULT_INTERNATIONAL_CASE_DISCOUNT_PCT } = require(
 const { normalizeProduct } = require('../utils/productNormalization');
 const { slugify } = require('../utils/slugify');
 const { generateTastingNotePdf } = require('../utils/tastingNotePdfGenerator');
+const { inferSupplier, stripSupplierFields } = require('../utils/supplierHelper');
 
 const INTERNAL_PRODUCT_ROLES = ['admin', 'super_admin', 'product_manager'];
 const canManageInternalProducts = (user) => INTERNAL_PRODUCT_ROLES.includes(user?.role);
@@ -80,10 +81,12 @@ const getInternationalCaseDiscountPct = async () => {
 
 const attachStoreMeta = (product, vendor, estate = null, intlCaseDiscountPct = DEFAULT_INTERNATIONAL_CASE_DISCOUNT_PCT) => {
   if (!product) return product;
-  if (!product.vendorId) {
-    const caseSummary = computeCaseSummary(product, 'local', intlCaseDiscountPct);
+  // Never leak internal supplier tracking fields on public product payloads
+  const safeProduct = stripSupplierFields(product);
+  if (!safeProduct.vendorId) {
+    const caseSummary = computeCaseSummary(safeProduct, 'local', intlCaseDiscountPct);
     return {
-      ...product,
+      ...safeProduct,
       storeId: 'admin',
       storeName: 'The Grand Store',
       vendorType: 'local',
@@ -97,27 +100,27 @@ const attachStoreMeta = (product, vendor, estate = null, intlCaseDiscountPct = D
       caseDiscountPct: 0,
     };
   }
-  if (!vendor && !estate) return product;
+  if (!vendor && !estate) return safeProduct;
   const vendorType = vendor?.vendorType || (
-    product.country && !['south africa', 'za', 'rsa'].includes(String(product.country).trim().toLowerCase())
+    safeProduct.country && !['south africa', 'za', 'rsa'].includes(String(safeProduct.country).trim().toLowerCase())
       ? 'international'
       : 'local'
   );
   const dispatchOrigin = vendorType === 'international'
-    ? (product.country || vendor?.shippingProfile?.pickupAddress?.country || 'International')
+    ? (safeProduct.country || vendor?.shippingProfile?.pickupAddress?.country || 'International')
     : 'South Africa';
   const estateSlug = estate?.slug || null;
   const storeName = vendor?.businessInfo?.tradingName || vendor?.businessInfo?.legalName || estate?.estateName || 'Unknown Store';
-  const caseSummary = computeCaseSummary(product, vendorType, intlCaseDiscountPct);
+  const caseSummary = computeCaseSummary(safeProduct, vendorType, intlCaseDiscountPct);
   return {
-    ...product,
-    storeId: vendor?.userId || product.vendorId,
+    ...safeProduct,
+    storeId: vendor?.userId || safeProduct.vendorId,
     storeName,
     vendorType,
     dispatchOrigin,
     estateSlug,
     estateName: estate?.estateName || null,
-    vendorUrl: estateSlug ? `/estate/${estateSlug}` : `/store/${vendor?.userId || product.vendorId}`,
+    vendorUrl: estateSlug ? `/estate/${estateSlug}` : `/store/${vendor?.userId || safeProduct.vendorId}`,
     regularCasePrice: caseSummary.regularCasePrice,
     effectiveCasePrice: caseSummary.effectiveCasePrice,
     caseDiscountAmount: caseSummary.caseDiscountAmount,
@@ -420,7 +423,13 @@ const createProduct = async (req, res) => {
       isSuperCoinEligible,
       maxSuperCoinDiscountPct,
       isReferralEligible,
-      referralDiscountPct
+      referralDiscountPct,
+      ...(canManageInternalProducts(req.user) ? {
+        supplierName: req.body.supplierName ? String(req.body.supplierName).trim() : '',
+        supplierUrl: req.body.supplierUrl ? String(req.body.supplierUrl).trim() : '',
+        supplierSku: req.body.supplierSku ? String(req.body.supplierSku).trim() : '',
+        supplierNotes: req.body.supplierNotes ? String(req.body.supplierNotes).trim() : '',
+      } : {})
     });
 
     const savedProduct = await newProduct.save();
@@ -438,11 +447,30 @@ const getVendorProducts = async (req, res) => {
     if (req.user.role !== 'vendor_active' && !canManageInternalProducts(req.user)) {
       return res.status(403).json({ message: 'Product management access is required' });
     }
-    const filter = canManageInternalProducts(req.user)
+    const isInternalAdmin = canManageInternalProducts(req.user);
+    const filter = isInternalAdmin
       ? (req.query.scope === 'internal' ? { vendorId: null, isCatalogDuplicate: { $ne: true } } : { isCatalogDuplicate: { $ne: true } })
       : { vendorId: req.user._id, isCatalogDuplicate: { $ne: true } };
-    const products = await Product.find(filter).sort({ createdAt: -1 });
-    res.json(products);
+    const products = await Product.find(filter).sort({ createdAt: -1 }).lean();
+
+    if (isInternalAdmin) {
+      const vendorIds = [...new Set(products.filter((p) => p.vendorId).map((p) => p.vendorId.toString()))];
+      const vendors = vendorIds.length
+        ? await Vendor.find({ userId: { $in: vendorIds } }).select('userId businessInfo').lean()
+        : [];
+      const vendorMap = new Map(vendors.map((v) => [v.userId.toString(), v]));
+      const enriched = products.map((p) => {
+        const { supplierName, supplierUrl } = inferSupplier(p, vendorMap);
+        return {
+          ...p,
+          supplierName,
+          supplierUrl,
+        };
+      });
+      return res.json(enriched);
+    }
+
+    res.json(products.map((p) => stripSupplierFields(p)));
   } catch (error) {
     res.status(500).json({ message: 'Server error fetching vendor products' });
   }
@@ -558,6 +586,12 @@ const updateProduct = async (req, res) => {
     }
     if (req.body.channelSettings !== undefined) {
       product.channelSettings = parseJsonValue(req.body.channelSettings, product.channelSettings);
+    }
+    if (canManageInternalProducts(req.user)) {
+      if (req.body.supplierName !== undefined) product.supplierName = String(req.body.supplierName || '').trim();
+      if (req.body.supplierUrl !== undefined) product.supplierUrl = String(req.body.supplierUrl || '').trim();
+      if (req.body.supplierSku !== undefined) product.supplierSku = String(req.body.supplierSku || '').trim();
+      if (req.body.supplierNotes !== undefined) product.supplierNotes = String(req.body.supplierNotes || '').trim();
     }
 
     if (req.body.shipping !== undefined || req.body.weight_kg !== undefined || req.body.length_cm !== undefined || req.body.box_type !== undefined) {

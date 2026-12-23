@@ -608,7 +608,25 @@ export default function AdminOrderDetail({ onNotify }) {
                       <div>
                         <h4 className="text-sm font-bold text-white">{item.name}</h4>
                         {item.option && <p className="text-xs text-[#c99742] mt-0.5">Option: {item.option}</p>}
-                        <p className="text-xs text-white/40 mt-0.5">Category: {item.category || 'Fine Spirits'}</p>
+                        <div className="flex flex-wrap items-center gap-2 mt-1">
+                          <p className="text-xs text-white/40">Category: {item.category || 'Fine Spirits'}</p>
+                          {item.supplierName && (
+                            item.supplierUrl ? (
+                              <a
+                                href={item.supplierUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25 transition-colors"
+                              >
+                                Supplier: {item.supplierName} <ExternalLink size={10} />
+                              </a>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                                Supplier: {item.supplierName}
+                              </span>
+                            )
+                          )}
+                        </div>
                       </div>
                     </div>
                     <div className="text-right">
@@ -736,6 +754,22 @@ export default function AdminOrderDetail({ onNotify }) {
                                   <div>
                                     <div className="font-semibold text-white truncate max-w-[200px]" title={it.name}>{it.name}</div>
                                     <div className="text-[11px] text-white/50">{it.quantity} × <Price amount={it.price} /></div>
+                                    {it.supplierName && (
+                                      it.supplierUrl ? (
+                                        <a
+                                          href={it.supplierUrl}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25 transition-colors"
+                                        >
+                                          Supplier: {it.supplierName} <ExternalLink size={9} />
+                                        </a>
+                                      ) : (
+                                        <span className="inline-flex items-center mt-1 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                                          Supplier: {it.supplierName}
+                                        </span>
+                                      )
+                                    )}
                                   </div>
                                 </div>
                                 <div className="font-bold text-[#c99742]">

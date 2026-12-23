@@ -66,7 +66,8 @@ export default function AdminOrders() {
     const phone = String(ord.customerPhone || ord.guestInfo?.phone || "").toLowerCase();
     const city = String(ord.shippingAddress?.city || ord.selectedPostnetStore?.city || "").toLowerCase();
     const itemsMatch = (ord.orderItems || []).some((item) =>
-      String(item.name || "").toLowerCase().includes(term)
+      String(item.name || "").toLowerCase().includes(term) ||
+      String(item.supplierName || "").toLowerCase().includes(term)
     );
     return ref.includes(term) || name.includes(term) || email.includes(term) || phone.includes(term) || city.includes(term) || itemsMatch;
   });
@@ -350,8 +351,13 @@ export default function AdminOrders() {
 
                     <div className="text-xs text-white/70 space-y-1 pt-2">
                       {(ord.orderItems || []).slice(0, 2).map((item, idx) => (
-                        <div key={idx} className="truncate">
-                          • {item.quantity}x {item.name}
+                        <div key={idx} className="truncate flex items-center gap-1.5 flex-wrap">
+                          <span>• {item.quantity}x {item.name}</span>
+                          {item.supplierName && (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                              {item.supplierName}
+                            </span>
+                          )}
                         </div>
                       ))}
                       {totalItems > 2 && (

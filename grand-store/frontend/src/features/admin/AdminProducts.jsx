@@ -48,6 +48,8 @@ const matchesProductSearch = (product, query) => {
   const searchableFields = [
     product.name,
     product.brand,
+    product.supplierName,
+    product.supplierUrl,
     product.type,
     product.category,
     product.subcategory,
@@ -96,6 +98,7 @@ export default function AdminProducts() {
     return initialFarmParam === 'exclusives' ? 'EXCLUSIVES_ALL' : initialFarmParam;
   });
   const [selectedCategory, setSelectedCategory] = useState('All');
+  const [selectedSupplier, setSelectedSupplier] = useState('All');
   const [searchTerm, setSearchTerm] = useState('');
   const [copiedBarcode, setCopiedBarcode] = useState(null);
   const [selectedBarcodeProduct, setSelectedBarcodeProduct] = useState(null);
@@ -128,16 +131,28 @@ export default function AdminProducts() {
     return wineFarms.length > 0 ? [] : products;
   }, [products, selectedWineFarm, wineFarms]);
 
-  const categories = useMemo(
-    () => ['All', ...new Set(wineFarmFilteredProducts.map((product) => product.type || 'Other'))],
+  const suppliers = useMemo(
+    () => ['All', ...new Set(wineFarmFilteredProducts.map((product) => product.supplierName || 'Unassigned (Check Source)').sort())],
     [wineFarmFilteredProducts]
+  );
+
+  const supplierProducts = useMemo(
+    () => selectedSupplier === 'All'
+      ? wineFarmFilteredProducts
+      : wineFarmFilteredProducts.filter((product) => (product.supplierName || 'Unassigned (Check Source)') === selectedSupplier),
+    [wineFarmFilteredProducts, selectedSupplier]
+  );
+
+  const categories = useMemo(
+    () => ['All', ...new Set(supplierProducts.map((product) => product.type || 'Other'))],
+    [supplierProducts]
   );
 
   const categoryProducts = useMemo(
     () => selectedCategory === 'All'
-      ? wineFarmFilteredProducts
-      : wineFarmFilteredProducts.filter((product) => (product.type || 'Other') === selectedCategory),
-    [wineFarmFilteredProducts, selectedCategory]
+      ? supplierProducts
+      : supplierProducts.filter((product) => (product.type || 'Other') === selectedCategory),
+    [supplierProducts, selectedCategory]
   );
 
   const normalizedSearchTerm = searchTerm.trim().toLowerCase();
@@ -293,6 +308,18 @@ export default function AdminProducts() {
               ))}
             </select>
 
+            {/* Supplier Filter (Admin-Only Internal Source) */}
+            <select 
+              value={selectedSupplier} 
+              onChange={(e) => setSelectedSupplier(e.target.value)}
+              aria-label="Filter products by Supplier"
+              className="bg-[#141311] border border-emerald-500/30 text-emerald-300 text-xs rounded-lg focus:ring-emerald-400 focus:border-emerald-400 block py-1.5 px-2.5 transition-colors font-medium max-w-[175px] truncate cursor-pointer"
+            >
+              {suppliers.map(sup => (
+                <option key={sup} value={sup}>{sup === 'All' ? 'All Suppliers' : `Supplier: ${sup}`}</option>
+              ))}
+            </select>
+
             {/* Category Filter */}
             <select 
               value={selectedCategory} 
@@ -354,6 +381,7 @@ export default function AdminProducts() {
               onClick={() => {
                 setSearchTerm('');
                 setSelectedCategory('All');
+                setSelectedSupplier('All');
                 setSelectedWineFarm('All');
               }}
               className="px-5 py-2 rounded-full border border-[var(--color-gold)]/30 text-[#e1bd70] text-xs font-semibold uppercase tracking-widest hover:bg-[var(--color-gold)]/10 transition-colors"
@@ -397,6 +425,23 @@ export default function AdminProducts() {
                             <p className="text-[var(--color-ivory)] font-medium font-serif text-lg tracking-wide">{product.name}</p>
                             <div className="flex flex-wrap items-center gap-2 mt-1">
                               <p className="text-[10px] text-[var(--color-ivory-muted)] tracking-widest uppercase">{product.brand ? `${product.brand} • ` : ''}{product.type}</p>
+                              {product.supplierName && (
+                                product.supplierUrl ? (
+                                  <a
+                                    href={product.supplierUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[9.5px] font-bold tracking-wider bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 uppercase hover:bg-emerald-500/25 transition-colors"
+                                    title={`Open supplier source: ${product.supplierUrl}`}
+                                  >
+                                    Supplier: {product.supplierName} ↗
+                                  </a>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[9.5px] font-bold tracking-wider bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 uppercase">
+                                    Supplier: {product.supplierName}
+                                  </span>
+                                )
+                              )}
                               {(() => {
                                 const farm = findWineFarmForProduct(product, wineFarms);
                                 return farm ? (

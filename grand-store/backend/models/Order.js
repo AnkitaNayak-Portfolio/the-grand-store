@@ -54,7 +54,10 @@ const orderSchema = new mongoose.Schema({
       option: { type: String },
       isCase: { type: Boolean, default: false },
       bottlesPerCase: { type: Number, default: 1 },
-      image: { type: String }
+      image: { type: String },
+      // Internal Supplier Snapshot (Admin Panel & Admin Emails ONLY)
+      supplierName: { type: String, default: '' },
+      supplierUrl: { type: String, default: '' }
     }
   ],
   shippingAddress: {

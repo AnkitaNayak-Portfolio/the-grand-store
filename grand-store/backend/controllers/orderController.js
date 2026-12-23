@@ -7,6 +7,107 @@ const { getNextSequence } = require('../utils/sequenceGenerator');
 const Transaction = require('../models/Transaction');
 const Wallet = require('../models/Wallet');
 const { resolveCaseItemPricing } = require('../utils/casePricing');
+const { inferSupplier, stripOrderSupplierFields } = require('../utils/supplierHelper');
+
+// Batch-attach internal supplierName & supplierUrl onto orderItems (and optional shipment items) for Admin use only
+const attachSuppliersToOrders = async (ordersInput) => {
+  const ordersList = Array.isArray(ordersInput) ? ordersInput : (ordersInput ? [ordersInput] : []);
+  if (!ordersList.length) return ordersInput;
+
+  const productKeys = new Set();
+  const productObjectIds = [];
+  const productNames = new Set();
+  const vendorIds = new Set();
+
+  const collectFromItems = (items) => {
+    if (!Array.isArray(items)) return;
+    for (const it of items) {
+      if (it.product) {
+        const key = String(it.product);
+        productKeys.add(key);
+        if (/^[0-9a-fA-F]{24}$/.test(key)) productObjectIds.push(key);
+      }
+      if (it.name) productNames.add(String(it.name));
+      if (it.vendorId) {
+        const vId = typeof it.vendorId === 'object' ? String(it.vendorId._id || it.vendorId.userId || it.vendorId) : String(it.vendorId);
+        if (/^[0-9a-fA-F]{24}$/.test(vId)) vendorIds.add(vId);
+      }
+    }
+  };
+
+  for (const ord of ordersList) {
+    collectFromItems(ord?.orderItems);
+    if (Array.isArray(ord?.shipments)) {
+      for (const s of ord.shipments) collectFromItems(s?.items);
+    }
+  }
+
+  const orClauses = [];
+  if (productKeys.size) orClauses.push({ id: { $in: [...productKeys] } });
+  if (productObjectIds.length) orClauses.push({ _id: { $in: productObjectIds } });
+  if (productNames.size) orClauses.push({ name: { $in: [...productNames] } });
+
+  const [products, vendors] = await Promise.all([
+    orClauses.length
+      ? Product.find({ $or: orClauses })
+          .select('_id id name brand vendorId supplierName supplierUrl sourceUrl sourceWorkbooks imageSource imageSourceUrl')
+          .lean()
+      : [],
+    vendorIds.size
+      ? require('../models/Vendor').find({ userId: { $in: [...vendorIds] } }).select('userId businessInfo').lean()
+      : []
+  ]);
+
+  const byId = new Map();
+  const byObjectId = new Map();
+  const byName = new Map();
+  for (const p of products) {
+    if (p.id) byId.set(String(p.id), p);
+    if (p._id) byObjectId.set(String(p._id), p);
+    if (p.name) byName.set(String(p.name).toLowerCase(), p);
+  }
+  const vendorMap = new Map(vendors.map((v) => [String(v.userId), v]));
+
+  const enrichItem = (it) => {
+    const key = it.product ? String(it.product) : '';
+    const matched = byId.get(key) || byObjectId.get(key) || (it.name ? byName.get(String(it.name).toLowerCase()) : null);
+    if (it.supplierName && String(it.supplierName).trim()) {
+      return {
+        ...it,
+        supplierName: it.supplierName,
+        supplierUrl: it.supplierUrl || matched?.supplierUrl || matched?.sourceUrl || ''
+      };
+    }
+    const sourceObj = matched || it;
+    const { supplierName, supplierUrl } = inferSupplier(
+      {
+        ...sourceObj,
+        vendorId: it.vendorId || sourceObj.vendorId,
+        storeName: it.storeName || it.vendorName
+      },
+      vendorMap
+    );
+    return {
+      ...it,
+      supplierName,
+      supplierUrl
+    };
+  };
+
+  for (const ord of ordersList) {
+    if (Array.isArray(ord?.orderItems)) {
+      ord.orderItems = ord.orderItems.map(enrichItem);
+    }
+    if (Array.isArray(ord?.shipments)) {
+      for (const s of ord.shipments) {
+        if (Array.isArray(s?.items)) {
+          s.items = s.items.map(enrichItem);
+        }
+      }
+    }
+  }
+  return ordersInput;
+};
 
 // @desc    Create new order (Pending Payment)
 // @route   POST /api/orders
@@ -566,18 +667,34 @@ const addOrderItems = async (req, res) => {
     for (const shp of quote.shipments) {
       if (Array.isArray(shp.items)) {
         const Product = require('../models/Product');
+        const Vendor = require('../models/Vendor');
+        const vendorIds = [...new Set(shp.items.filter(i => i.vendorId).map(i => String(i.vendorId)))];
+        const vendors = vendorIds.length
+          ? await Vendor.find({ userId: { $in: vendorIds } }).select('userId businessInfo').lean()
+          : [];
+        const vendorMap = new Map(vendors.map(v => [String(v.userId), v]));
         for (const item of shp.items) {
-          if (!item.image || typeof item.image !== 'string' || item.image.trim() === '') {
-            const prod = await Product.findOne({
-              $or: [
-                { id: item.product },
-                { _id: /^[0-9a-fA-F]{24}$/.test(item.product?.toString()) ? item.product : null },
-                { name: item.name }
-              ].filter(Boolean)
-            }).select('image gallery imageSourceUrl').lean();
-            if (prod) {
+          const prod = await Product.findOne({
+            $or: [
+              { id: item.product },
+              { _id: /^[0-9a-fA-F]{24}$/.test(item.product?.toString()) ? item.product : null },
+              { name: item.name }
+            ].filter(Boolean)
+          }).select('image gallery imageSourceUrl imageSource supplierName supplierUrl sourceUrl sourceWorkbooks brand name id vendorId').lean();
+          if (prod) {
+            if (!item.image || typeof item.image !== 'string' || item.image.trim() === '') {
               item.image = prod.image || (Array.isArray(prod.gallery) && prod.gallery[0]) || prod.imageSourceUrl || '';
             }
+            const { supplierName, supplierUrl } = inferSupplier(
+              { ...prod, vendorId: item.vendorId || prod.vendorId },
+              vendorMap
+            );
+            item.supplierName = supplierName;
+            item.supplierUrl = supplierUrl;
+          } else {
+            const { supplierName, supplierUrl } = inferSupplier(item, vendorMap);
+            item.supplierName = supplierName;
+            item.supplierUrl = supplierUrl;
           }
         }
       }
@@ -915,7 +1032,7 @@ const addOrderItems = async (req, res) => {
       console.error('Failed to send checkout email:', err);
     }
 
-    res.status(201).json(createdOrder);
+    res.status(201).json(stripOrderSupplierFields(createdOrder.toObject ? createdOrder.toObject() : createdOrder));
   } catch (error) {
     console.error('Add Order Error:', error);
     res.status(500).json({ message: 'Server Error adding order', error: error.message });
@@ -1124,11 +1241,14 @@ const processOrderPayment = async (orderId) => {
           const scopeLabel = isLocal ? 'LOCAL' : 'INTERNATIONAL';
           const orderCode = order.invoiceNumber || order.orderId || order._id;
 
+          const orderForAdminEmail = order.toObject ? order.toObject() : { ...order };
+          await attachSuppliersToOrders(orderForAdminEmail);
+
           await sendEmail({
             to: adminEmail,
             type: 'billing',
             subject: `💰 [PAYMENT RECEIVED - ${scopeLabel}] Order #${orderCode} Paid (${order.paymentMethod || 'Online'})`,
-            html: orderPaidAdminNotificationTemplate(order),
+            html: orderPaidAdminNotificationTemplate(orderForAdminEmail),
             attachments: [
               {
                 filename: `Tax-Invoice-${orderCode}.pdf`,
@@ -1642,7 +1762,7 @@ const getMyOrders = async (req, res) => {
     }
 
     await ensureOrderItemsImages(orders);
-    res.json(orders);
+    res.json(orders.map((o) => stripOrderSupplierFields(o.toObject ? o.toObject() : o)));
   } catch (error) {
     console.error('Get My Orders Error:', error);
     res.status(500).json({ message: 'Server Error getting my orders' });
@@ -1691,7 +1811,12 @@ const getOrderById = async (req, res) => {
     }
 
     await ensureOrderItemsImages(order);
-    res.json(order);
+    const plainOrder = order.toObject ? order.toObject() : order;
+    if (isAdmin) {
+      await attachSuppliersToOrders(plainOrder);
+      return res.json(plainOrder);
+    }
+    res.json(stripOrderSupplierFields(plainOrder));
   } catch (error) {
     console.error('Get Order Error:', error);
     res.status(500).json({ message: 'Server Error getting order' });
@@ -2168,6 +2293,7 @@ const getAdminOrders = async (req, res) => {
       .lean();
 
     // Admin Master Order List: Include both retail and partner vendor orders
+    await attachSuppliersToOrders(rawOrders);
     const enriched = [];
     for (const ord of rawOrders) {
       const retailItems = (ord.orderItems || []).filter(item => !item.vendorId);
@@ -2249,7 +2375,9 @@ const getAdminOrderById = async (req, res) => {
       ]
     }).lean();
 
-    const allOrderItems = order.orderItems || [];
+    const supplierWrap = { orderItems: order.orderItems, shipments };
+    await attachSuppliersToOrders(supplierWrap);
+    const allOrderItems = supplierWrap.orderItems || [];
     const retailItems = allOrderItems.filter(item => !item.vendorId);
     const vendorItems = allOrderItems.filter(item => Boolean(item.vendorId));
 

@@ -1228,11 +1228,18 @@ const giftOrderAdminNotificationTemplate = (order) => {
   const isPostNet = order.deliveryPreference === 'postnet' || Boolean(order.selectedPostnetStore);
   const items = order.orderItems || order.items || [];
 
-  const itemsList = items.map(it => `
+  const itemsList = items.map(it => {
+    const supplierName = it.supplierName || it.vendorName || it.storeName || (it.vendorId ? 'Verified Partner Estate' : 'Grand Store Vault');
+    const supplierLink = it.supplierUrl
+      ? ` (<a href="${it.supplierUrl}" target="_blank" style="color: ${BRAND_COLOR_GOLD}; text-decoration: underline;">Source</a>)`
+      : '';
+    return `
     <li style="margin-bottom: 6px; color: #ddd;">
       <strong>${Number(it.quantity || it.qty || 1)}x</strong> ${it.name} ${it.option ? `(${it.option})` : ''} - ${formatRand(it.price || 0)}
+      <div style="font-size: 11px; color: #a1a1aa; margin-top: 2px;">Supplier: <strong style="color: #e4e4e7;">${supplierName}</strong>${supplierLink}</div>
     </li>
-  `).join('');
+  `;
+  }).join('');
 
   const destinationHtml = isPostNet && order.selectedPostnetStore ? `
     <p style="margin: 3px 0; color: #fff;"><strong>PostNet Branch:</strong> ${order.selectedPostnetStore.name}</p>
@@ -1374,7 +1381,10 @@ const orderReceivedAdminNotificationTemplate = (order, paymentMethod = 'Online G
     const qty = Number(it.quantity || it.qty || 1);
     const unitPrice = Number(it.price || 0);
     const lineTotal = qty * unitPrice;
-    const vendorName = it.vendorName || it.storeName || (it.vendorId ? 'Verified Partner Estate' : 'Grand Store Vault');
+    const vendorName = it.supplierName || it.vendorName || it.storeName || (it.vendorId ? 'Verified Partner Estate' : 'Grand Store Vault');
+    const supplierLinkHtml = it.supplierUrl
+      ? ` <a href="${it.supplierUrl}" target="_blank" style="color: #c9a35b; text-decoration: underline;">(Source)</a>`
+      : '';
     const brandName = it.brand || it.producer || (it.name?.split(' ')?.[0] || 'The Grand Store');
 
     return `
@@ -1383,7 +1393,7 @@ const orderReceivedAdminNotificationTemplate = (order, paymentMethod = 'Online G
           <div style="font-size: 13px; font-weight: bold; color: #ffffff;">${it.name}</div>
           ${it.option ? `<div style="font-size: 11px; color: #a1a1aa; margin-top: 2px;">Option/Vintage: ${it.option}</div>` : ''}
           <div style="font-size: 11px; color: #888888; margin-top: 2px;">
-            Brand: <span style="color: #c9a35b;">${brandName}</span> &bull; Supplier: <span style="color: #e4e4e7;">${vendorName}</span>
+            Brand: <span style="color: #c9a35b;">${brandName}</span> &bull; Supplier: <span style="color: #e4e4e7; font-weight: 600;">${vendorName}</span>${supplierLinkHtml}
           </div>
         </td>
         <td style="padding: 10px 8px; color: #ffffff; text-align: center; font-weight: bold; vertical-align: top; font-size: 13px;">
@@ -1410,7 +1420,7 @@ const orderReceivedAdminNotificationTemplate = (order, paymentMethod = 'Online G
   // Vendor & Courier logistics summary
   const vendorNamesSet = new Set();
   items.forEach(it => {
-    const vName = it.vendorName || it.storeName || (it.vendorId ? 'Verified Partner Estate' : 'The Grand Store Vault');
+    const vName = it.supplierName || it.vendorName || it.storeName || (it.vendorId ? 'Verified Partner Estate' : 'The Grand Store Vault');
     vendorNamesSet.add(vName);
   });
   const assignedVendors = Array.from(vendorNamesSet).join(', ') || 'The Grand Store Vault Direct';
