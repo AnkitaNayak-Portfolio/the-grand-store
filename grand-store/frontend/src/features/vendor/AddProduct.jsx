@@ -39,6 +39,7 @@ export default function AddProduct({ onNotify }) {
     origin: '',
     description: '',
     price: '',
+    offer_price: '',
     stock: '',
     tags: '',
     tastingNotes: '',
@@ -213,6 +214,15 @@ export default function AddProduct({ onNotify }) {
       }));
       payload.append('description', formData.description);
       payload.append('price', formData.price);
+      const offerNum = Number(formData.offer_price);
+      const regNum = Number(formData.price);
+      const hasValidOffer =
+        String(formData.offer_price || '').trim() !== '' &&
+        Number.isFinite(offerNum) &&
+        offerNum > 0 &&
+        (regNum <= 0 || offerNum < regNum);
+      payload.append('offer_price', hasValidOffer ? String(offerNum) : '');
+      payload.append('offer_active', hasValidOffer ? 'true' : 'false');
       if (costingData) {
         payload.append('costing', JSON.stringify(costingData));
       }
@@ -452,7 +462,7 @@ export default function AddProduct({ onNotify }) {
                   isInternalProductManager={isInternalProductManager}
                 />
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-x-12 gap-y-10">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-x-8 gap-y-10">
                   <div className="relative z-0 w-full group">
                     <input 
                       type="number" 
@@ -483,6 +493,47 @@ export default function AddProduct({ onNotify }) {
                             R{(parseFloat(formData.price) * 0.70).toFixed(2)}
                           </span>
                         </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="relative z-0 w-full group">
+                    <input
+                      type="number"
+                      name="offer_price"
+                      id="offer_price"
+                      value={formData.offer_price}
+                      onChange={handleChange}
+                      min="0"
+                      step="any"
+                      className="block py-3 px-0 w-full text-base text-[#f5c242] bg-transparent border-0 border-b border-white/20 appearance-none focus:outline-none focus:ring-0 focus:border-[var(--color-gold)] peer font-mono"
+                      placeholder=" "
+                    />
+                    <label
+                      htmlFor="offer_price"
+                      className="peer-focus:font-medium absolute text-xs uppercase tracking-widest text-[var(--color-ivory-muted)] duration-300 transform -translate-y-6 scale-75 top-3 -z-10 origin-[0] peer-focus:start-0 peer-focus:text-[#e1bd70] peer-placeholder-shown:scale-100 peer-placeholder-shown:translate-y-0 peer-focus:scale-75 peer-focus:-translate-y-6"
+                    >
+                      Offer / Sale Price (Optional, ZAR)
+                    </label>
+                    <div className="mt-2 space-y-1">
+                      <p className="text-[10px] text-white/40">
+                        Leave blank for regular pricing. Set below Retail Price to feature in Member Offers.
+                      </p>
+                      {parseFloat(formData.offer_price) > 0 && parseFloat(formData.price) > 0 && (
+                        parseFloat(formData.offer_price) < parseFloat(formData.price) ? (
+                          <div className="text-[11px] font-mono flex items-center justify-between text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-1 rounded-md">
+                            <span>
+                              Offer Active ({Math.round(((parseFloat(formData.price) - parseFloat(formData.offer_price)) / parseFloat(formData.price)) * 100)}% OFF)
+                            </span>
+                            <span className="line-through text-white/50">
+                              R{parseFloat(formData.price).toFixed(2)}
+                            </span>
+                          </div>
+                        ) : (
+                          <p className="text-[10.5px] text-amber-400">
+                            Must be lower than Retail Price (R{parseFloat(formData.price).toFixed(2)})
+                          </p>
+                        )
                       )}
                     </div>
                   </div>

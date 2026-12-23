@@ -409,7 +409,25 @@ export default function AdminProducts() {
                           </div>
                         </div>
                       </td>
-                      <td className="py-5 px-5 text-[var(--color-ivory)] font-sans font-medium tracking-wide whitespace-nowrap"><Price amount={Number(product.price)} /></td>
+                      <td className="py-5 px-5 text-[var(--color-ivory)] font-sans font-medium tracking-wide whitespace-nowrap">
+                        {product.offer_active && Number(product.offer_price) > 0 && Number(product.offer_price) < Number(product.price) ? (
+                          <div className="flex flex-col">
+                            <span className="text-[#f5c242] font-bold">
+                              <Price amount={Number(product.offer_price)} />
+                            </span>
+                            <div className="flex items-center gap-1.5 text-[11px]">
+                              <span className="line-through text-stone-500">
+                                <Price amount={Number(product.price)} />
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 font-semibold text-[9.5px]">
+                                -{Math.round(((Number(product.price) - Number(product.offer_price)) / Number(product.price)) * 100)}%
+                              </span>
+                            </div>
+                          </div>
+                        ) : (
+                          <Price amount={Number(product.price)} />
+                        )}
+                      </td>
                       <td className="py-5 px-5 text-[#e1bd70] font-sans font-semibold tracking-wide whitespace-nowrap">{product.stock} units</td>
                       
                       {/* GS Barcodes & Cloudinary Barcode Image */}

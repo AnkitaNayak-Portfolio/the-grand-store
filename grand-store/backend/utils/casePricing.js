@@ -3,6 +3,15 @@ const isSouthAfrica = (c) =>
 
 const DEFAULT_INTERNATIONAL_CASE_DISCOUNT_PCT = 3;
 
+const getEffectiveBottlePrice = (product) => {
+  const basePrice = Number(product?.price || 0);
+  const rawOffer = Number(product?.offer_price || 0);
+  if (product?.offer_active && Number.isFinite(rawOffer) && rawOffer > 0 && (basePrice <= 0 || rawOffer < basePrice)) {
+    return rawOffer;
+  }
+  return basePrice;
+};
+
 const parseCaseSizeFromOption = (option) => {
   const m = String(option || '').trim().match(/^case\s+of\s+(\d+)\b/i);
   return m ? Math.max(1, parseInt(m[1], 10)) : null;
@@ -46,7 +55,7 @@ const computeCaseSummary = (
     ? parsedRequested
     : defaultBottlesPerCase;
 
-  const singleBottlePrice = Math.round(Number(product?.price || 0));
+  const singleBottlePrice = Math.round(getEffectiveBottlePrice(product));
   const regularCasePrice = Math.round(singleBottlePrice * bottlesPerCase);
   const matchesDefaultCaseSize = bottlesPerCase === defaultBottlesPerCase;
   const customCasePrice = matchesDefaultCaseSize ? Number(product?.casePrice) : NaN;
@@ -92,7 +101,7 @@ const resolveCaseItemPricing = (item, product, options = {}) => {
   const isCase = isCaseOrderItem(item, product);
 
   if (!isCase) {
-    const roundedBottlePrice = Math.round(Number(product.price || 0));
+    const roundedBottlePrice = Math.round(getEffectiveBottlePrice(product));
     return {
       isCase: false,
       bottlesPerCase: 1,
@@ -152,6 +161,7 @@ const resolveCaseItemPricing = (item, product, options = {}) => {
 
 module.exports = {
   DEFAULT_INTERNATIONAL_CASE_DISCOUNT_PCT,
+  getEffectiveBottlePrice,
   parseCaseSizeFromOption,
   isCaseOrderItem,
   computeCaseSummary,

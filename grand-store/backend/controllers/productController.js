@@ -33,6 +33,44 @@ const cleanImageList = (images) => [...new Set(images
   .map((value) => String(value || '').trim())
   .filter(Boolean))].slice(0, 5);
 
+const resolveOfferFields = (body, regularPrice, existing = null) => {
+  const rawOffer = body?.offer_price !== undefined ? body.offer_price : body?.offerPrice;
+  const rawActive = body?.offer_active !== undefined ? body.offer_active : body?.offerActive;
+  const regNum = Number(regularPrice || 0);
+
+  if (rawOffer === undefined) {
+    if (rawActive === undefined && existing) {
+      return {
+        offer_price: existing.offer_price ?? null,
+        offer_active: Boolean(existing.offer_active),
+      };
+    }
+    const existingOffer = Number(existing?.offer_price || 0);
+    const activeBool = String(rawActive) === 'true' || rawActive === true;
+    return {
+      offer_price: existing?.offer_price ?? null,
+      offer_active: Boolean(activeBool && existingOffer > 0 && (regNum <= 0 || existingOffer < regNum)),
+    };
+  }
+
+  const trimmed = String(rawOffer ?? '').trim();
+  const parsedOffer = trimmed === '' ? null : Number(trimmed);
+  const validOffer =
+    parsedOffer !== null &&
+    Number.isFinite(parsedOffer) &&
+    parsedOffer > 0 &&
+    (regNum <= 0 || parsedOffer < regNum);
+
+  if (!validOffer) {
+    return { offer_price: null, offer_active: false };
+  }
+  const explicitDisabled = rawActive === false || String(rawActive) === 'false';
+  return {
+    offer_price: Number(parsedOffer.toFixed(2)),
+    offer_active: !explicitDisabled,
+  };
+};
+
 const getInternationalCaseDiscountPct = async () => {
   const doc = await PlatformSettings.findOne().select('internationalCaseDiscountPct').lean().catch(() => null);
   return doc && doc.internationalCaseDiscountPct !== undefined
@@ -334,6 +372,8 @@ const createProduct = async (req, res) => {
     if (cartonBarcode) mergedIdentity.cartonBarcode = cartonBarcode;
     if (barcodeImage) mergedIdentity.barcodeImage = barcodeImage;
 
+    const offerFields = resolveOfferFields(req.body, price);
+
     const newProduct = new Product({
       id: `prod_${Date.now()}`,
       name: normalizedProduct.name,
@@ -349,6 +389,8 @@ const createProduct = async (req, res) => {
       cartonBarcode,
       description: normalizedProduct.description,
       price,
+      offer_price: offerFields.offer_price,
+      offer_active: offerFields.offer_active,
       image,
       gallery,
       factSheetPdf,
@@ -463,6 +505,9 @@ const updateProduct = async (req, res) => {
     product.identity = mergeIdentity(normalizedProduct.identity, identity);
     product.description = normalizedProduct.description;
     product.price = price || product.price;
+    const offerFields = resolveOfferFields(req.body, product.price, product);
+    product.offer_price = offerFields.offer_price;
+    product.offer_active = offerFields.offer_active;
     product.options = parseJsonValue(options, product.options);
     product.tags = normalizedProduct.tags;
     product.tastingNotes = normalizedProduct.tastingNotes;
