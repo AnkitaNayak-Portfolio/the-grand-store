@@ -152,7 +152,7 @@ const getOrderedImages = ({ imageOrder, uploadedImages = [], existingImages = []
   return cleanImageList(existingImages);
 };
 
-const { getCache, setCache } = require('../utils/cache');
+const { getCache, setCache, clearCache } = require('../utils/cache');
 
 // @desc    Fetch all products
 // @route   GET /api/products
@@ -433,6 +433,7 @@ const createProduct = async (req, res) => {
     });
 
     const savedProduct = await newProduct.save();
+    clearCache('products_');
     res.status(201).json(savedProduct);
   } catch (error) {
     console.error('Error creating product:', error);
@@ -657,6 +658,7 @@ const updateProduct = async (req, res) => {
     }
 
     const updatedProduct = await product.save();
+    clearCache('products_');
     res.json(updatedProduct);
   } catch (error) {
     console.error('Error updating product:', error);
@@ -708,6 +710,7 @@ const uploadBarcodeImage = async (req, res) => {
     }
 
     await product.save();
+    clearCache('products_');
 
     res.json({
       message: 'Barcode image uploaded successfully to Cloudinary',
@@ -747,6 +750,7 @@ const deleteProduct = async (req, res) => {
     }
 
     await Product.deleteOne({ _id: product._id });
+    clearCache('products_');
     res.json({ message: 'Product removed' });
   } catch (error) {
     console.error('Error deleting product:', error);
@@ -812,6 +816,7 @@ const updateMosiPricing = async (req, res) => {
     product.cigarPricing.lastDynamicUpdate = new Date();
 
     await product.save();
+    clearCache('products_');
     res.json({ message: 'Mosi pricing updated successfully', product });
   } catch (error) {
     console.error('Error updating Mosi pricing:', error);
@@ -841,6 +846,7 @@ const bulkUpdateMosiPricing = async (req, res) => {
 
         await Product.findByIdAndUpdate(item._id, { $set: updateFields });
       }
+      clearCache('products_');
       const updated = await Product.find({
         $or: [
           { brand: { $regex: /Mosi.*Oa.*Tunya/i } },
@@ -885,6 +891,7 @@ const bulkUpdateMosiPricing = async (req, res) => {
         await p.save();
       }
 
+      clearCache('products_');
       const updated = await Product.find({
         $or: [
           { brand: { $regex: /Mosi.*Oa.*Tunya/i } },
