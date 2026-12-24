@@ -351,6 +351,7 @@ export default function CheckoutPage({
   const [preferredLocker, setPreferredLocker] = useState(null);
   const [isLoadingPudo, setIsLoadingPudo] = useState(false);
   const [lockerSearch, setLockerSearch] = useState('');
+  const [debouncedLockerSearch, setDebouncedLockerSearch] = useState('');
   const [showAllPudoLockers, setShowAllPudoLockers] = useState(false);
 
   const [paymentData, setPaymentData] = useState(null);
@@ -702,50 +703,65 @@ export default function CheckoutPage({
     }
   };
 
+  // Debounce PUDO locker search query for nationwide lookup
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedLockerSearch(lockerSearch.trim());
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [lockerSearch]);
+
   // PUDO Smart Locker Locator effect
   useEffect(() => {
     if (deliveryPreference !== 'pudo') return undefined;
 
     let cancelled = false;
     setIsLoadingPudo(true);
+    const searchQuery = debouncedLockerSearch.length >= 2 ? debouncedLockerSearch : '';
 
     const fetchLockers = async () => {
       try {
         const queryParams = new URLSearchParams();
         if (formData.city) queryParams.append('city', formData.city);
+        if (searchQuery) queryParams.append('search', searchQuery);
         if (formData.lat) queryParams.append('lat', formData.lat);
         if (formData.lng) queryParams.append('lng', formData.lng);
+        queryParams.append('limit', '50');
 
         const res = await api.get(`/tcg/lockers?${queryParams.toString()}`);
-        if (!cancelled && res.data && Array.isArray(res.data.lockers) && res.data.lockers.length > 0) {
+        if (!cancelled && res.data && Array.isArray(res.data.lockers)) {
           setPudoLockers(res.data.lockers);
           return;
         }
       } catch (err) {
         console.log('Failed to fetch live PUDO lockers:', err?.message || err);
+      } finally {
+        if (!cancelled) {
+          setIsLoadingPudo(false);
+        }
       }
       if (!cancelled) {
         setPudoLockers(FALLBACK_PUDO_LOCKERS);
       }
-      setIsLoadingPudo(false);
     };
 
     fetchLockers();
     return () => {
       cancelled = true;
     };
-  }, [deliveryPreference, formData.city, formData.lat, formData.lng]);
+  }, [deliveryPreference, formData.city, formData.lat, formData.lng, debouncedLockerSearch]);
 
   const filteredPudoLockers = useMemo(() => {
-    if (!lockerSearch.trim()) return pudoLockers;
-    const term = lockerSearch.toLowerCase();
-    return (pudoLockers || []).filter((l) =>
-      (l.name || '').toLowerCase().includes(term) ||
-      (l.address || '').toLowerCase().includes(term) ||
-      (l.suburb || '').toLowerCase().includes(term) ||
-      (l.city || '').toLowerCase().includes(term) ||
-      (l.postalCode || '').includes(term)
-    );
+    const trimmed = lockerSearch.trim().toLowerCase();
+    if (!trimmed) return pudoLockers;
+    const tokens = trimmed.split(/\s+/).filter(Boolean);
+    return (pudoLockers || []).filter((l) => {
+      const hay = [l.name, l.address, l.landmark, l.suburb, l.city, l.postalCode]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return tokens.every((t) => hay.includes(t));
+    });
   }, [pudoLockers, lockerSearch]);
 
   // Debounce PostNet branch search query for nationwide store lookup
@@ -2754,22 +2770,41 @@ export default function CheckoutPage({
                     <div className="pt-2">
                       <div className="flex items-center justify-between mb-2">
                         <p className="text-xs font-semibold text-white uppercase tracking-wider">
-                          Available PUDO Lockers ({filteredPudoLockers.length})
+                          {lockerSearch.trim().length >= 2
+                            ? `PUDO Lockers matching "${lockerSearch.trim()}" (${filteredPudoLockers.length})`
+                            : `Available PUDO Lockers (${filteredPudoLockers.length})`}
                         </p>
                         {isLoadingPudo && (
                           <div className="flex items-center gap-1.5 text-xs text-emerald-400">
                             <Loader2 size={13} className="animate-spin" />
-                            <span>Locating lockers...</span>
+                            <span>
+                              {lockerSearch.trim().length >= 2
+                                ? `Searching all PUDO lockers for "${lockerSearch.trim()}"...`
+                                : 'Locating lockers...'}
+                            </span>
                           </div>
                         )}
                       </div>
-                      <input
-                        type="text"
-                        value={lockerSearch}
-                        onChange={(e) => setLockerSearch(e.target.value)}
-                        placeholder="Filter lockers by mall, fuel stop, area or street..."
-                        className="w-full bg-black/60 border border-white/10 rounded-xl px-4 py-2.5 text-sm focus:border-emerald-400 focus:outline-none transition-colors text-white placeholder:text-white/30 mb-3"
-                      />
+                      <div className="relative mb-3">
+                        <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-white/40 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={lockerSearch}
+                          onChange={(e) => setLockerSearch(e.target.value)}
+                          placeholder="Search any PUDO locker, mall, fuel stop, suburb or city..."
+                          className="w-full bg-black/60 border border-white/10 rounded-xl pl-9 pr-9 py-2.5 text-sm focus:border-emerald-400 focus:outline-none transition-colors text-white placeholder:text-white/30"
+                        />
+                        {lockerSearch && (
+                          <button
+                            type="button"
+                            onClick={() => setLockerSearch('')}
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-white/50 hover:text-white cursor-pointer"
+                            aria-label="Clear PUDO locker search"
+                          >
+                            <X size={14} />
+                          </button>
+                        )}
+                      </div>
 
                       {/* Lockers Grid */}
                       {filteredPudoLockers.length > 0 ? (
@@ -2809,7 +2844,7 @@ export default function CheckoutPage({
                                     </p>
                                     <div className="flex flex-wrap gap-2 mt-2.5 text-[10px] uppercase tracking-wider">
                                       <span className="text-emerald-400">
-                                        🔓 24/7 Smart Locker
+                                        🔓 24/7 Smart Locker{locker.city ? ` · ${locker.city}` : ''}
                                       </span>
                                       {locker.distance !== null && locker.distance !== undefined && (
                                         <span className="text-white/60">📍 {locker.distance} km away</span>

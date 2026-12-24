@@ -1,4 +1,5 @@
 const { tcgService } = require('../services/tcgService');
+const { findPublicPudoLockers } = require('../services/pudoLocator');
 const { calculateDoorDeliveryRate, calculatePudoLockerRate, determinePudoLockerSize } = require('../engines/tcgRateCardEngine');
 
 // Curated South African PUDO Smart Locker Locations
@@ -297,12 +298,15 @@ const FALLBACK_PUDO_LOCKERS = [
 ];
 
 // @desc    Get PUDO Smart Lockers / TCG pickup points
-// @route   GET /api/tcg/lockers?search=...&city=...&lat=...&lng=...
+// @route   GET /api/tcg/lockers?search=...&city=...&lat=...&lng=...&limit=...
 // @access  Public / Optional Auth
 const getLockers = async (req, res) => {
   try {
-    const { search, city, lat, lng } = req.query;
-    const queryTerm = (search || city || '').trim().toLowerCase();
+    const { search, q, city, lat, lng, limit } = req.query;
+    const cleanSearch = String(search || q || '').trim();
+    const cleanCity = String(city || '').trim();
+    const queryTerm = (cleanSearch || cleanCity).toLowerCase();
+    const maxLimit = Math.max(1, Math.min(100, Number(limit) || 50));
 
     // 1. Attempt live TCG API search if configured
     if (tcgService.isConfigured()) {
@@ -318,7 +322,7 @@ const getLockers = async (req, res) => {
         const points = Array.isArray(liveData) ? liveData : (liveData.pickup_points || liveData.data || []);
 
         if (points && points.length > 0) {
-          const formatted = points.map(pt => ({
+          const formatted = points.slice(0, maxLimit).map(pt => ({
             id: pt.id || pt.pickup_point_id,
             name: pt.name || `PUDO Locker - ${pt.suburb || pt.city}`,
             provider: 'tcg-locker',
@@ -341,30 +345,44 @@ const getLockers = async (req, res) => {
           });
         }
       } catch (apiErr) {
-        console.warn('TCG Live Locker search notice (using curated fallback):', apiErr.message);
+        console.warn('TCG Live Locker search notice (falling back to public PUDO directory):', apiErr.message);
       }
     }
 
-    // 2. Filter curated fallback lockers based on query term or coordinates
+    // 2. Query official PUDO public locker directory (2,800+ active lockers nationwide)
+    try {
+      const publicResult = await findPublicPudoLockers({
+        city: cleanCity,
+        search: cleanSearch,
+        lat,
+        lng,
+        limit: maxLimit
+      });
+      if (Array.isArray(publicResult.lockers) && (publicResult.lockers.length > 0 || cleanSearch)) {
+        return res.json(publicResult);
+      }
+    } catch (publicErr) {
+      console.warn('Public PUDO locker directory error (using curated fallback):', publicErr.message);
+    }
+
+    // 3. Curated fallback lockers if live endpoints are unreachable
     let matched = FALLBACK_PUDO_LOCKERS;
     if (queryTerm) {
-      matched = FALLBACK_PUDO_LOCKERS.filter(l =>
-        l.city.toLowerCase().includes(queryTerm) ||
-        l.suburb.toLowerCase().includes(queryTerm) ||
-        l.name.toLowerCase().includes(queryTerm) ||
-        l.address.toLowerCase().includes(queryTerm) ||
-        l.postalCode.includes(queryTerm)
-      );
+      const tokens = queryTerm.split(/\s+/).filter(Boolean);
+      matched = FALLBACK_PUDO_LOCKERS.filter((l) => {
+        const hay = `${l.name} ${l.address} ${l.suburb} ${l.city} ${l.postalCode}`.toLowerCase();
+        return tokens.every((t) => hay.includes(t));
+      });
 
-      // If no exact substring match, return all lockers so customer still has options
-      if (matched.length === 0) {
+      // Only broaden fallback if browsing by city, not when filtering by an explicit search term
+      if (matched.length === 0 && !cleanSearch) {
         matched = FALLBACK_PUDO_LOCKERS;
       }
     }
 
     res.json({
       source: 'curated_fallback',
-      lockers: matched,
+      lockers: matched.slice(0, maxLimit),
       count: matched.length,
       searchQuery: queryTerm
     });
