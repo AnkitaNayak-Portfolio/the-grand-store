@@ -22,6 +22,15 @@ const WINE_SUBCATEGORY_DEFAULTS = [
   'Fortified Wine',
 ];
 
+const CATEGORY_STYLE_DEFAULTS = {
+  champagne: ['Brut', 'Rosé & Brut Rosé', 'Blanc de Blancs', 'Demi-Sec & Sec', 'Méthode Cap Classique'],
+  beer: ['Lager & Pilsner', 'Belgian & Abbey Ales', 'Trappist Ales', 'Wheat, IPA & Fruit Beer'],
+  tequila: ['Añejo & Extra Añejo', 'Reposado', 'Blanco', 'Cristalino', 'Specialty & Agave'],
+  cognac: ['XO', 'XXO', 'VSOP', 'Reserve & Vintage'],
+  sake: ['Junmai Sake', 'Junmai Daiginjo'],
+  baijiu: ['Light-Aroma Baijiu', 'Sauce-Aroma Baijiu'],
+};
+
 export default function AdminCategories() {
   const { products } = useProducts();
   const [categories, setCategories] = useState([]);
@@ -242,11 +251,13 @@ export default function AdminCategories() {
 
     if (isWhiskyCat) WHISKY_SUBCATEGORY_DEFAULTS.forEach(pushName);
     if (isWineCat) WINE_SUBCATEGORY_DEFAULTS.forEach(pushName);
+    const groupedDefaults = CATEGORY_STYLE_DEFAULTS[catLower];
+    if (groupedDefaults) groupedDefaults.forEach(pushName);
 
     (formData.subcategoryImages || []).forEach(item => pushName(item.name));
     customSubcategoryNames.forEach(pushName);
 
-    if (catLower && !isWineCat) {
+    if (catLower && !isWineCat && !groupedDefaults) {
       (products || []).forEach(p => {
         const pCat = String(p?.category || p?.type || '').trim().toLowerCase();
         const matchesCat = isWhiskyCat ? (pCat === 'whisky' || pCat === 'whiskey') : pCat === catLower;

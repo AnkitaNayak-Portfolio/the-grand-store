@@ -5,11 +5,6 @@
     "dialCode": "+27"
   },
   {
-    "country": "AF",
-    "name": "Afghanistan",
-    "dialCode": "+93"
-  },
-  {
     "country": "AX",
     "name": "Åland Islands",
     "dialCode": "+358"
@@ -90,16 +85,6 @@
     "dialCode": "+1"
   },
   {
-    "country": "BH",
-    "name": "Bahrain",
-    "dialCode": "+973"
-  },
-  {
-    "country": "BD",
-    "name": "Bangladesh",
-    "dialCode": "+880"
-  },
-  {
     "country": "BB",
     "name": "Barbados",
     "dialCode": "+1"
@@ -163,11 +148,6 @@
     "country": "VG",
     "name": "British Virgin Islands",
     "dialCode": "+1"
-  },
-  {
-    "country": "BN",
-    "name": "Brunei",
-    "dialCode": "+673"
   },
   {
     "country": "BG",
@@ -250,11 +230,6 @@
     "dialCode": "+57"
   },
   {
-    "country": "KM",
-    "name": "Comoros",
-    "dialCode": "+269"
-  },
-  {
     "country": "CG",
     "name": "Congo - Brazzaville",
     "dialCode": "+242"
@@ -308,11 +283,6 @@
     "country": "DK",
     "name": "Denmark",
     "dialCode": "+45"
-  },
-  {
-    "country": "DJ",
-    "name": "Djibouti",
-    "dialCode": "+253"
   },
   {
     "country": "DM",
@@ -515,16 +485,6 @@
     "dialCode": "+62"
   },
   {
-    "country": "IR",
-    "name": "Iran",
-    "dialCode": "+98"
-  },
-  {
-    "country": "IQ",
-    "name": "Iraq",
-    "dialCode": "+964"
-  },
-  {
     "country": "IE",
     "name": "Ireland",
     "dialCode": "+353"
@@ -585,11 +545,6 @@
     "dialCode": "+383"
   },
   {
-    "country": "KW",
-    "name": "Kuwait",
-    "dialCode": "+965"
-  },
-  {
     "country": "KG",
     "name": "Kyrgyzstan",
     "dialCode": "+996"
@@ -618,11 +573,6 @@
     "country": "LR",
     "name": "Liberia",
     "dialCode": "+231"
-  },
-  {
-    "country": "LY",
-    "name": "Libya",
-    "dialCode": "+218"
   },
   {
     "country": "LI",
@@ -660,11 +610,6 @@
     "dialCode": "+60"
   },
   {
-    "country": "MV",
-    "name": "Maldives",
-    "dialCode": "+960"
-  },
-  {
     "country": "ML",
     "name": "Mali",
     "dialCode": "+223"
@@ -683,11 +628,6 @@
     "country": "MQ",
     "name": "Martinique",
     "dialCode": "+596"
-  },
-  {
-    "country": "MR",
-    "name": "Mauritania",
-    "dialCode": "+222"
   },
   {
     "country": "MU",
@@ -790,11 +730,6 @@
     "dialCode": "+227"
   },
   {
-    "country": "NG",
-    "name": "Nigeria",
-    "dialCode": "+234"
-  },
-  {
     "country": "NU",
     "name": "Niue",
     "dialCode": "+683"
@@ -825,24 +760,9 @@
     "dialCode": "+47"
   },
   {
-    "country": "OM",
-    "name": "Oman",
-    "dialCode": "+968"
-  },
-  {
-    "country": "PK",
-    "name": "Pakistan",
-    "dialCode": "+92"
-  },
-  {
     "country": "PW",
     "name": "Palau",
     "dialCode": "+680"
-  },
-  {
-    "country": "PS",
-    "name": "Palestinian Territories",
-    "dialCode": "+970"
   },
   {
     "country": "PA",
@@ -885,11 +805,6 @@
     "dialCode": "+1"
   },
   {
-    "country": "QA",
-    "name": "Qatar",
-    "dialCode": "+974"
-  },
-  {
     "country": "RE",
     "name": "Réunion",
     "dialCode": "+262"
@@ -923,11 +838,6 @@
     "country": "ST",
     "name": "São Tomé & Príncipe",
     "dialCode": "+239"
-  },
-  {
-    "country": "SA",
-    "name": "Saudi Arabia",
-    "dialCode": "+966"
   },
   {
     "country": "SN",
@@ -973,11 +883,6 @@
     "country": "SB",
     "name": "Solomon Islands",
     "dialCode": "+677"
-  },
-  {
-    "country": "SO",
-    "name": "Somalia",
-    "dialCode": "+252"
   },
   {
     "country": "KR",
@@ -1035,11 +940,6 @@
     "dialCode": "+1"
   },
   {
-    "country": "SD",
-    "name": "Sudan",
-    "dialCode": "+249"
-  },
-  {
     "country": "SR",
     "name": "Suriname",
     "dialCode": "+597"
@@ -1058,11 +958,6 @@
     "country": "CH",
     "name": "Switzerland",
     "dialCode": "+41"
-  },
-  {
-    "country": "SY",
-    "name": "Syria",
-    "dialCode": "+963"
   },
   {
     "country": "TW",
@@ -1155,11 +1050,6 @@
     "dialCode": "+380"
   },
   {
-    "country": "AE",
-    "name": "United Arab Emirates",
-    "dialCode": "+971"
-  },
-  {
     "country": "GB",
     "name": "United Kingdom",
     "dialCode": "+44"
@@ -1208,11 +1098,6 @@
     "country": "EH",
     "name": "Western Sahara",
     "dialCode": "+212"
-  },
-  {
-    "country": "YE",
-    "name": "Yemen",
-    "dialCode": "+967"
   },
   {
     "country": "ZM",

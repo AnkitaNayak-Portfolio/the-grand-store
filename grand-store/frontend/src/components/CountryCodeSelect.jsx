@@ -68,14 +68,12 @@ const POPULAR_ISO_CODES = [
   'GB', // United Kingdom
   'IN', // India
   'AU', // Australia
-  'AE', // UAE
   'DE', // Germany
   'FR', // France
   'CA', // Canada
   'NA', // Namibia
   'BW', // Botswana
   'ZW', // Zimbabwe
-  'NG', // Nigeria
   'KE', // Kenya
 ];
 
