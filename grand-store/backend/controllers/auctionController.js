@@ -1315,8 +1315,7 @@ exports.processBidderDepositPayment = async (depositId, gatewayTransactionId) =>
     await user.save();
 
     try {
-      const Notification = require('../models/Notification');
-      await Notification.create({
+      await createInAppNotification({
         recipient: user._id,
         recipientType: 'customer',
         title: 'VIP Bidding Security Deposit Confirmed',

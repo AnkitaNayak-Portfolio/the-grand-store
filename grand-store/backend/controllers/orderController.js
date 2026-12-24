@@ -2151,11 +2151,11 @@ const sendVendorOrderMessage = async (req, res) => {
     await shipment.save();
     await order.save();
 
-    // 1. In-app notification for registered customer
+    // 1. In-app + push notification for registered customer
     if (order.user && order.user._id) {
       try {
-        const Notification = require('../models/Notification');
-        await Notification.create({
+        const { createInAppNotification } = require('./notificationController');
+        await createInAppNotification({
           recipient: order.user._id,
           recipientType: 'customer',
           title: `Order Advisory from ${senderName}: #${order.invoiceNumber || order.orderId}`,
@@ -2441,11 +2441,11 @@ const sendAdminOrderMessage = async (req, res) => {
     order.latestAdminMessage = messageObj;
     await order.save();
 
-    // 1. If registered user, create in-app notification
+    // 1. If registered user, create in-app + push notification
     if (order.user && order.user._id) {
       try {
-        const Notification = require('../models/Notification');
-        await Notification.create({
+        const { createInAppNotification } = require('./notificationController');
+        await createInAppNotification({
           recipient: order.user._id,
           recipientType: 'customer',
           title: `Order Advisory: #${order.invoiceNumber || order.orderId}`,

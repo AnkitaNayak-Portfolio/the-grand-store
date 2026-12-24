@@ -6,12 +6,16 @@ const {
   markAsRead,
   markAllAsRead,
   deleteNotification,
-  clearAllNotifications
+  clearAllNotifications,
+  registerFcmToken,
+  unregisterFcmToken
 } = require('../controllers/notificationController');
 
 router.use(protect);
 
 router.get('/', getMyNotifications);
+router.post('/fcm-token', registerFcmToken);
+router.delete('/fcm-token', unregisterFcmToken);
 router.put('/:id/read', markAsRead);
 router.put('/read-all', markAllAsRead);
 router.delete('/clear-all', clearAllNotifications);

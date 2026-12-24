@@ -289,11 +289,17 @@ const userSchema = new mongoose.Schema({
     author: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     authorName: { type: String },
     createdAt: { type: Date, default: Date.now }
+  }],
+  fcmTokens: [{
+    token: { type: String, required: true, trim: true },
+    platform: { type: String, enum: ['android', 'ios', 'web', 'unknown'], default: 'android' },
+    updatedAt: { type: Date, default: Date.now }
   }]
 }, { timestamps: true });
 
 // High-scale query indexes for admin filtering and auth
 userSchema.index({ bidderApprovalStatus: 1, createdAt: -1 });
 userSchema.index({ role: 1 });
+userSchema.index({ 'fcmTokens.token': 1 });
 
 module.exports = mongoose.model('User', userSchema);
