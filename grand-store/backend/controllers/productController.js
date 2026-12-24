@@ -11,6 +11,9 @@ const { inferSupplier, stripSupplierFields } = require('../utils/supplierHelper'
 
 const INTERNAL_PRODUCT_ROLES = ['admin', 'super_admin', 'product_manager'];
 const canManageInternalProducts = (user) => INTERNAL_PRODUCT_ROLES.includes(user?.role);
+const canEditProduct = (user, product) =>
+  canManageInternalProducts(user) ||
+  (Boolean(product?.vendorId) && product.vendorId.toString() === user?._id?.toString());
 
 const parseJsonValue = (value, fallback) => {
   if (value === undefined || value === null || value === '') return fallback;
@@ -496,9 +499,7 @@ const updateProduct = async (req, res) => {
       return res.status(404).json({ message: 'Product not found' });
     }
 
-    const ownsVendorProduct = product.vendorId?.toString() === req.user._id.toString();
-    const managesInternalProduct = canManageInternalProducts(req.user) && !product.vendorId;
-    if (!ownsVendorProduct && !managesInternalProduct) {
+    if (!canEditProduct(req.user, product)) {
       return res.status(403).json({ message: 'Not authorized to edit this product' });
     }
 
@@ -685,9 +686,7 @@ const uploadBarcodeImage = async (req, res) => {
       return res.status(404).json({ message: 'Product not found' });
     }
 
-    const ownsVendorProduct = product.vendorId?.toString() === req.user._id.toString();
-    const managesInternalProduct = canManageInternalProducts(req.user) && !product.vendorId;
-    if (!ownsVendorProduct && !managesInternalProduct) {
+    if (!canEditProduct(req.user, product)) {
       return res.status(403).json({ message: 'Not authorized to edit this product' });
     }
 
