@@ -58,7 +58,14 @@ const storeMatchesCity = (store, city) => {
   if (!wantedCity) return false;
 
   const explicitCity = normaliseText(store.town || store.city || store.location?.city || store.location?.town);
-  if (explicitCity) return explicitCity === wantedCity;
+  const explicitSuburb = normaliseText(store.suburb);
+  if (explicitCity === wantedCity || explicitSuburb === wantedCity) return true;
+  if (explicitCity) {
+    if (wantedCity.length >= 4 && (explicitCity.includes(wantedCity) || wantedCity.includes(explicitCity))) {
+      return true;
+    }
+    return false;
+  }
 
   const searchable = normaliseText([
     store.name,
@@ -70,8 +77,31 @@ const storeMatchesCity = (store, city) => {
   return searchable.includes(wantedCity);
 };
 
+const storeMatchesSearch = (store, searchQuery) => {
+  const normalisedQuery = normaliseText(searchQuery);
+  if (!normalisedQuery) return true;
+  const tokens = normalisedQuery.split(' ').filter(Boolean);
+  if (tokens.length === 0) return true;
+
+  const searchable = normaliseText([
+    store.name,
+    store.store,
+    store.store_name,
+    store.address,
+    store.physical_address,
+    store.city,
+    store.town,
+    store.suburb,
+    store.postalCode,
+    store.postal_code
+  ].filter(Boolean).join(' '));
+
+  return tokens.every((token) => searchable.includes(token));
+};
+
 const normaliseStore = (store, index, selectedCity) => {
-  const name = cleanText(store.name || store.store || store.storeName || store.store_name || store.branchName) || 'PostNet branch';
+  const rawName = cleanText(store.name || store.store || store.storeName || store.store_name || store.branchName) || 'PostNet branch';
+  const name = /^postnet\b/i.test(rawName) ? rawName : `PostNet ${rawName}`;
   const address = readStoreAddress(store);
   const city = inferStoreCity(store, name, address);
   const distanceValue = Number.parseFloat(store.distance ?? store.distanceKm ?? store.distance_km);
@@ -85,6 +115,7 @@ const normaliseStore = (store, index, selectedCity) => {
     store: name,
     address,
     city,
+    suburb: cleanText(store.suburb),
     postalCode: cleanText(
       store.postalCode
       || store.postcode
@@ -137,7 +168,7 @@ const getNetworkStores = async () => {
   return stores;
 };
 
-const resolveCoordinates = async ({ address, lat, lng, city }) => {
+const resolveCoordinates = async ({ address, lat, lng, city, search }) => {
   const numericLat = Number(lat);
   const numericLng = Number(lng);
   const hasCoordinates = lat !== null && lat !== undefined && lat !== ''
@@ -147,34 +178,37 @@ const resolveCoordinates = async ({ address, lat, lng, city }) => {
     return { lat: numericLat, lng: numericLng };
   }
 
-  const query = cleanText(address || city);
+  const query = cleanText(address || city || search);
   if (!query) {
     const error = new Error('Address or coordinates are required');
     error.statusCode = 400;
     throw error;
   }
 
-  const response = await axios.get(NOMINATIM_SEARCH_URL, {
-    params: {
-      q: query,
-      format: 'json',
-      limit: 1,
-      countrycodes: 'za'
-    },
-    headers: { 'User-Agent': 'GrandStoreApp/1.0 (checkout store locator)' },
-    timeout: 8000
-  });
-  const result = Array.isArray(response.data) ? response.data[0] : null;
-  if (!result || !result.lat || !result.lon) {
-    // Default to central South Africa coordinates (Johannesburg) so quoting/lookup does not fail
-    return { lat: -26.2041, lng: 28.0473 };
+  try {
+    const response = await axios.get(NOMINATIM_SEARCH_URL, {
+      params: {
+        q: query,
+        format: 'json',
+        limit: 1,
+        countrycodes: 'za'
+      },
+      headers: { 'User-Agent': 'GrandStoreApp/1.0 (checkout store locator)' },
+      timeout: 8000
+    });
+    const result = Array.isArray(response.data) ? response.data[0] : null;
+    if (result && result.lat && result.lon) {
+      return { lat: Number(result.lat), lng: Number(result.lon) };
+    }
+  } catch (geoErr) {
+    // Fall back to default South Africa coordinates so lookup does not fail on Nominatim timeouts
   }
 
-  return { lat: Number(result.lat), lng: Number(result.lon) };
+  return { lat: -26.2041, lng: 28.0473 };
 };
 
-const findNearestPostnetStores = async ({ address, lat, lng, city, limit = 6 }) => {
-  const coordinates = await resolveCoordinates({ address, lat, lng, city });
+const findNearestPostnetStores = async ({ address, lat, lng, city, search, limit = 50 }) => {
+  const coordinates = await resolveCoordinates({ address, lat, lng, city, search });
   let rawStores = [];
 
   try {
@@ -199,12 +233,51 @@ const findNearestPostnetStores = async ({ address, lat, lng, city, limit = 6 }) 
     .filter((store) => store.name || store.address)
     .sort((left, right) => (left.distance ?? Number.MAX_SAFE_INTEGER) - (right.distance ?? Number.MAX_SAFE_INTEGER));
 
+  const maxLimit = Math.max(1, Math.min(100, Number(limit) || 50));
+  const cleanSearch = cleanText(search);
   const cityStores = allStores.filter((store) => store.isInSelectedCity);
   const hasCityMatch = cityStores.length > 0;
-  const stores = (hasCityMatch ? cityStores : allStores).slice(0, Math.max(1, Number(limit) || 6));
+
+  if (cleanSearch) {
+    const normSearch = normaliseText(cleanSearch);
+    const matchedStores = allStores
+      .filter((store) => storeMatchesSearch(store, cleanSearch))
+      .sort((left, right) => {
+        const leftNameHit = normaliseText(left.name).includes(normSearch) ? 0 : 1;
+        const rightNameHit = normaliseText(right.name).includes(normSearch) ? 0 : 1;
+        if (leftNameHit !== rightNameHit) return leftNameHit - rightNameHit;
+        const leftCityHit = left.isInSelectedCity ? 0 : 1;
+        const rightCityHit = right.isInSelectedCity ? 0 : 1;
+        if (leftCityHit !== rightCityHit) return leftCityHit - rightCityHit;
+        return (left.distance ?? Number.MAX_SAFE_INTEGER) - (right.distance ?? Number.MAX_SAFE_INTEGER);
+      });
+
+    return {
+      stores: matchedStores.slice(0, maxLimit),
+      totalMatches: matchedStores.length,
+      coordinates,
+      searchedCity: cleanText(city),
+      search: cleanSearch,
+      hasCityMatch,
+      usingNearestCity: false
+    };
+  }
+
+  let stores;
+  if (hasCityMatch) {
+    const nearbyStores = cityStores.length < maxLimit
+      ? allStores.filter(
+          (store) => !store.isInSelectedCity && (store.distance === null || store.distance <= 35)
+        )
+      : [];
+    stores = [...cityStores, ...nearbyStores].slice(0, maxLimit);
+  } else {
+    stores = allStores.slice(0, maxLimit);
+  }
 
   return {
     stores,
+    totalMatches: hasCityMatch ? cityStores.length : stores.length,
     coordinates,
     searchedCity: cleanText(city),
     hasCityMatch,
@@ -215,5 +288,6 @@ const findNearestPostnetStores = async ({ address, lat, lng, city, limit = 6 }) 
 module.exports = {
   findNearestPostnetStores,
   normaliseStore,
-  storeMatchesCity
+  storeMatchesCity,
+  storeMatchesSearch
 };

@@ -5,11 +5,12 @@ const { findNearestPostnetStores } = require('../services/postnetLocator');
 // @access  Private
 const getNearestStores = async (req, res) => {
   try {
-    const { address, lat, lng, city, limit } = req.query;
-    const searchTarget = (address || city || '').trim();
+    const { address, lat, lng, city, search, q, limit } = req.query;
+    const searchQuery = String(search || q || '').trim();
+    const searchTarget = (address || city || searchQuery || '').trim();
 
     if (!searchTarget && (!lat || !lng)) {
-      return res.status(400).json({ message: 'Address, city, or coordinates are required' });
+      return res.status(400).json({ message: 'Address, city, search query, or coordinates are required' });
     }
 
     const result = await findNearestPostnetStores({
@@ -17,7 +18,8 @@ const getNearestStores = async (req, res) => {
       lat,
       lng,
       city,
-      limit: Math.max(1, Math.min(20, Number(limit) || 10))
+      search: searchQuery,
+      limit: Math.max(1, Math.min(100, Number(limit) || 50))
     });
     res.json(result);
   } catch (error) {

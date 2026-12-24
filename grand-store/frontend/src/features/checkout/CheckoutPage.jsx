@@ -36,7 +36,8 @@ import {
   ExternalLink,
   X,
   HelpCircle,
-  Check
+  Check,
+  Search
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useGeoLocation } from '../../context/LocationContext';
@@ -342,6 +343,8 @@ export default function CheckoutPage({
   const [isChangingPostnetBranch, setIsChangingPostnetBranch] = useState(false);
   const [showAllPostnetBranches, setShowAllPostnetBranches] = useState(false);
   const [showAllPostnetCities, setShowAllPostnetCities] = useState(false);
+  const [postnetBranchSearch, setPostnetBranchSearch] = useState('');
+  const [debouncedPostnetSearch, setDebouncedPostnetSearch] = useState('');
 
   // The Courier Guy PUDO Smart Locker states
   const [pudoLockers, setPudoLockers] = useState(FALLBACK_PUDO_LOCKERS);
@@ -745,24 +748,41 @@ export default function CheckoutPage({
     );
   }, [pudoLockers, lockerSearch]);
 
+  // Debounce PostNet branch search query for nationwide store lookup
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedPostnetSearch(postnetBranchSearch.trim());
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [postnetBranchSearch]);
+
   // PostNet Store Locator effect
   useEffect(() => {
     const isSouthAfricanCity = ['south africa', 'za', 'rsa'].includes(String(formData.country || '').trim().toLowerCase());
+    const searchQuery = debouncedPostnetSearch.length >= 2 ? debouncedPostnetSearch : '';
     const shouldFindPostnet = deliveryPreference === 'postnet'
       && isSouthAfricanCity
-      && formData.city;
+      && (formData.city || searchQuery);
 
     if (!shouldFindPostnet) return undefined;
 
     let cancelled = false;
-    setPostnetPreview((current) => ({ ...current, loading: true, error: '', stores: [], searchedCity: formData.city }));
+    setPostnetPreview((current) => ({
+      ...current,
+      loading: true,
+      error: '',
+      stores: searchQuery ? current.stores : [],
+      searchedCity: formData.city
+    }));
 
     api.get('/postnet/locator', {
       params: {
-        address: `${formData.city}, South Africa`,
+        address: `${formData.city || searchQuery}, South Africa`,
         city: formData.city,
         lat: formData.lat,
-        lng: formData.lng
+        lng: formData.lng,
+        search: searchQuery || undefined,
+        limit: 50
       }
     }).then((response) => {
       if (cancelled) return;
@@ -776,7 +796,7 @@ export default function CheckoutPage({
         error: ''
       });
       // Do NOT auto-select stores[0]. Allow user to see all branches and pick their preferred branch.
-      if (preferredPostnetStore && stores.length > 0 && !stores.some((s) => s.id === preferredPostnetStore.id)) {
+      if (!searchQuery && preferredPostnetStore && stores.length > 0 && !stores.some((s) => s.id === preferredPostnetStore.id)) {
         setPreferredPostnetStore(null);
       }
     }).catch((error) => {
@@ -794,7 +814,20 @@ export default function CheckoutPage({
     return () => {
       cancelled = true;
     };
-  }, [deliveryPreference, formData.city, formData.country, formData.lat, formData.lng]);
+  }, [deliveryPreference, formData.city, formData.country, formData.lat, formData.lng, debouncedPostnetSearch]);
+
+  const filteredPostnetBranches = useMemo(() => {
+    const trimmed = postnetBranchSearch.trim().toLowerCase();
+    if (!trimmed) return postnetPreview.stores;
+    const tokens = trimmed.split(/\s+/).filter(Boolean);
+    return (postnetPreview.stores || []).filter((store) => {
+      const haystack = [store.name, store.address, store.suburb, store.city, store.postalCode]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return tokens.every((token) => haystack.includes(token));
+    });
+  }, [postnetPreview.stores, postnetBranchSearch]);
 
   const postnetPostalCodes = useMemo(() => (
     [...new Set(postnetPreview.stores.filter((store) => store.isInSelectedCity).map((store) => (
@@ -2427,7 +2460,30 @@ export default function CheckoutPage({
                           </div>
                         )}
 
-                        {!formData.city ? (
+                        {(formData.city || postnetBranchSearch) && (
+                          <div className="relative">
+                            <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-white/40 pointer-events-none" />
+                            <input
+                              type="text"
+                              value={postnetBranchSearch}
+                              onChange={(e) => setPostnetBranchSearch(e.target.value)}
+                              placeholder="Search any PostNet branch, mall, suburb or city..."
+                              className="w-full bg-black/60 border border-white/10 rounded-xl pl-9 pr-9 py-2.5 text-xs text-white placeholder:text-white/40 focus:border-[var(--color-gold)] focus:outline-none transition-colors"
+                            />
+                            {postnetBranchSearch && (
+                              <button
+                                type="button"
+                                onClick={() => setPostnetBranchSearch('')}
+                                className="absolute right-3 top-1/2 -translate-y-1/2 text-white/50 hover:text-white cursor-pointer"
+                                aria-label="Clear branch search"
+                              >
+                                <X size={14} />
+                              </button>
+                            )}
+                          </div>
+                        )}
+
+                        {!formData.city && !postnetBranchSearch ? (
                           <div className="text-center py-6 px-4 rounded-xl border border-dashed border-white/15 bg-black/20">
                             <MapPin size={24} className="text-[var(--color-gold)]/60 mx-auto mb-2" />
                             <p className="text-xs font-medium text-white">Enter your city or suburb above</p>
@@ -2436,7 +2492,11 @@ export default function CheckoutPage({
                         ) : postnetPreview.loading ? (
                           <div className="flex items-center justify-center p-6 bg-black/40 rounded-xl border border-white/5">
                             <Loader2 size={24} className="animate-spin text-[var(--color-gold)] mr-3" />
-                            <span className="text-xs text-[var(--color-ivory-muted)]">Locating nearest PostNet branches near {formData.city}...</span>
+                            <span className="text-xs text-[var(--color-ivory-muted)]">
+                              {postnetBranchSearch.trim().length >= 2
+                                ? `Searching all PostNet branches for "${postnetBranchSearch.trim()}"...`
+                                : `Locating nearest PostNet branches near ${formData.city}...`}
+                            </span>
                           </div>
                         ) : postnetPreview.error ? (
                           <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-xs text-red-300">
@@ -2458,15 +2518,20 @@ export default function CheckoutPage({
 
                             <div className="flex items-center justify-between pt-1">
                               <p className="text-xs font-semibold text-white uppercase tracking-wider">
-                                {isChangingPostnetBranch ? 'Select a different PostNet branch:' : 'Choose your PostNet collection branch:'}
+                                {postnetBranchSearch.trim().length >= 2
+                                  ? `PostNet branches matching "${postnetBranchSearch.trim()}"`
+                                  : isChangingPostnetBranch
+                                    ? 'Select a different PostNet branch:'
+                                    : 'Choose your PostNet collection branch:'}
                               </p>
                               <span className="text-[11px] text-[var(--color-ivory-muted)]">
-                                {postnetPreview.stores.length} {postnetPreview.stores.length === 1 ? 'branch' : 'branches'} found
+                                {filteredPostnetBranches.length} {filteredPostnetBranches.length === 1 ? 'branch' : 'branches'} found
                               </span>
                             </div>
 
+                            {filteredPostnetBranches.length > 0 ? (
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                              {(showAllPostnetBranches ? postnetPreview.stores : postnetPreview.stores.slice(0, 4)).map((store) => {
+                              {(showAllPostnetBranches || postnetBranchSearch.trim().length > 0 ? filteredPostnetBranches : filteredPostnetBranches.slice(0, 4)).map((store) => {
                                 const isSelected = (selectedPostnetBranch?.id || preferredPostnetStore?.id) === store.id;
                                 return (
                                   <div
@@ -2519,6 +2584,11 @@ export default function CheckoutPage({
                                 );
                               })}
                             </div>
+                            ) : (
+                              <div className="rounded-xl border border-white/10 bg-black/30 p-4 text-center text-xs text-[var(--color-ivory-muted)]">
+                                No PostNet branches found matching "{postnetBranchSearch}". Try another branch name, mall, suburb, or city.
+                              </div>
+                            )}
 
                             {/* Final Selection Action */}
                             <div className="pt-3 border-t border-white/10 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-black/40 p-4 rounded-xl border border-white/5">
@@ -2560,7 +2630,7 @@ export default function CheckoutPage({
                               </div>
                             </div>
 
-                            {postnetPreview.stores.length > 4 && (
+                            {filteredPostnetBranches.length > 4 && !postnetBranchSearch.trim() && (
                               <button
                                 type="button"
                                 onClick={() => setShowAllPostnetBranches(!showAllPostnetBranches)}
@@ -2573,7 +2643,7 @@ export default function CheckoutPage({
                                   </>
                                 ) : (
                                   <>
-                                    <span>Show More Branches (+{postnetPreview.stores.length - 4} more)</span>
+                                    <span>Show More Branches (+{filteredPostnetBranches.length - 4} more)</span>
                                     <ChevronDown size={14} />
                                   </>
                                 )}
