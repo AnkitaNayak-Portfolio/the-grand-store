@@ -72,6 +72,7 @@ import VerifyEmail from './features/auth/VerifyEmail'
 import ForgotPassword from './features/auth/ForgotPassword'
 import ResetPassword from './features/auth/ResetPassword'
 import ProfilePage from './features/customer/ProfilePage'
+import DeleteAccountPage from './features/customer/DeleteAccountPage'
 import CustomerBankDetails from './features/customer/CustomerBankDetails'
 import CustomerCalendar from './features/customer/CustomerCalendar'
 import ReferralsTab from './features/customer/ReferralsTab'
@@ -874,6 +875,7 @@ function App() {
         <Route path="/verify-email" element={<VerifyEmail />} />
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/reset-password/:token" element={<ResetPassword />} />
+        <Route path="/delete-account" element={<DeleteAccountPage />} />
 
         {/* Tools & Finders - Base & Deep-Linked SEO Routes */}
         <Route path="/tools/wine-pairing" element={<WinePairingTool onAdd={addToCart} onWish={handleWishlist} onCompare={addToCompare} compareItems={compareItems} />} />

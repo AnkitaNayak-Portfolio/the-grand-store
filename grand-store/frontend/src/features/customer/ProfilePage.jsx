@@ -355,6 +355,24 @@ export default function ProfilePage() {
         <CustomerCalendar embedded={true} />
       </section>
 
+      {/* Account Deletion Section */}
+      <section className="border-t border-white/10 pt-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h2 className="text-lg text-[var(--color-ivory)] font-serif mb-1">
+            Delete Account
+          </h2>
+          <p className="text-xs text-[var(--color-ivory-muted)]">
+            Permanently remove your profile, saved addresses, and wishlist from The Grand Store.
+          </p>
+        </div>
+        <Link
+          to="/delete-account"
+          className="py-2.5 px-5 rounded-lg border border-red-500/35 bg-red-500/10 hover:bg-red-500/20 text-red-300 text-xs uppercase tracking-widest font-semibold transition-colors self-start sm:self-auto"
+        >
+          Delete Account
+        </Link>
+      </section>
+
     </div>
   );
 }
