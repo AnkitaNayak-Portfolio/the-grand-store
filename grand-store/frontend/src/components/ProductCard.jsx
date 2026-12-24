@@ -239,8 +239,13 @@ export default function ProductCard({
   const wishlisted = isWishlisted(product);
   const productName = product.name || product.fullName || "Cellar selection";
   const category = product.category || product.type || "Wine & spirits";
-  const badge = product.badge || fallbackBadges[index % fallbackBadges.length];
   const isCigar = isCigarProduct(product);
+  const regPrice = Number(product.price) || 0;
+  const offPrice = Number(product.offer_price) || 0;
+  const hasOffer = Boolean(product.offer_active) && offPrice > 0 && regPrice > 0 && offPrice < regPrice;
+  const effectivePrice = hasOffer ? offPrice : regPrice;
+  const offerPct = hasOffer ? Math.max(1, Math.round(((regPrice - offPrice) / regPrice) * 100)) : 0;
+  const badge = hasOffer ? `${offerPct}% OFF` : (product.badge || fallbackBadges[index % fallbackBadges.length]);
 
   // EXPORT READY badge: strictly for products belonging to approved partner vendors:
   // Bruno Andreu, Long Dog, Tesselaarsdal, Dogliotti 1870, Cantina del Conte, Maison Dobbé, Giuliani Vini
@@ -449,9 +454,16 @@ export default function ProductCard({
               </div>
             ) : (
               <>
-                <strong style={{ fontSize: '1.25rem', color: '#fff', letterSpacing: '0.05em' }}>
-                  <Price amount={product.price} />
-                </strong>
+                <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', flexWrap: 'wrap' }}>
+                  <strong style={{ fontSize: '1.25rem', color: hasOffer ? '#e1bd70' : '#fff', letterSpacing: '0.05em' }}>
+                    <Price amount={effectivePrice} />
+                  </strong>
+                  {hasOffer && (
+                    <span style={{ fontSize: '0.85rem', color: 'rgba(255,255,255,0.45)', textDecoration: 'line-through' }}>
+                      <Price amount={regPrice} />
+                    </span>
+                  )}
+                </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', width: '100%' }}>
                   {onAdd && (
                     <button
@@ -499,7 +511,7 @@ export default function ProductCard({
                       e.preventDefault();
                       e.stopPropagation();
                       if (onAdd) {
-                        onAdd(product, 1, product.options?.[0] || "Pack of 1", false);
+                        onAdd({ ...product, price: effectivePrice }, 1, product.options?.[0] || "Pack of 1", false);
                       }
                       const isIntl = country_code && country_code !== 'ZA';
                       if (isIntl) {
@@ -548,15 +560,15 @@ export default function ProductCard({
         <ConfirmCheckoutModal 
           isOpen={isCheckoutModalOpen} 
           onClose={() => setIsCheckoutModalOpen(false)} 
-          product={product}
+          product={{ ...product, price: effectivePrice }}
           initialQuantity={1}
           selectedOption={product.options?.[0] || "Pack of 1"}
           mode="add"
           onAddToCart={(prod, qty, opt, openCart) => {
-            if (onAdd) onAdd(prod, qty, opt, openCart);
+            if (onAdd) onAdd({ ...prod, price: effectivePrice }, qty, opt, openCart);
           }}
           onProceed={(prod, qty, opt) => {
-            if (onAdd) onAdd(prod, qty, opt, false);
+            if (onAdd) onAdd({ ...prod, price: effectivePrice }, qty, opt, false);
             const isIntl = country_code && country_code !== 'ZA';
             if (isIntl) {
               navigate(`/customer/checkout?mode=international_aramex${country_name ? `&country=${encodeURIComponent(country_name)}` : ''}`);

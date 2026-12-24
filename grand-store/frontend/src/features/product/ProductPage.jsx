@@ -391,7 +391,11 @@ export default function ProductPage({ onAdd, onWish, compareItems, onNotify }) {
     Number(product.bottlesPerCase || product.channelSettings?.trade?.bottlesPerCase || 6)
   );
   const bottleSize = identity.bottleSize || product.bottleSize || product.size || "750ml";
-  const singleBottlePrice = Math.round(Number(product.price) || 0);
+  const regBottlePrice = Number(product.price) || 0;
+  const offBottlePrice = Number(product.offer_price) || 0;
+  const hasBottleOffer =
+    Boolean(product.offer_active) && offBottlePrice > 0 && regBottlePrice > 0 && offBottlePrice < regBottlePrice;
+  const singleBottlePrice = Math.round(hasBottleOffer ? offBottlePrice : regBottlePrice);
 
   const vendorHaystack = `${product.storeName || ''} ${product.brand || ''} ${product.name || ''} ${product.fullName || ''}`.toLowerCase();
   const matchedEstateVendor = KNOWN_ESTATE_VENDORS.find((v) => vendorHaystack.includes(v.match));
@@ -860,6 +864,11 @@ export default function ProductPage({ onAdd, onWish, compareItems, onNotify }) {
                     <div className="text-[clamp(2rem,10vw,3rem)] font-semibold leading-none text-[#e1bd70]">
                       <Price amount={activeUnitPrice * quantity} presentation="product" />
                     </div>
+                    {!isCaseSelected && hasBottleOffer && (
+                      <del className="text-base sm:text-lg font-mono text-white/40">
+                        <Price amount={regBottlePrice * quantity} presentation="badge" />
+                      </del>
+                    )}
                     {isCaseSelected && caseDiscountAmount > 0 && (
                       <del className="text-base sm:text-lg font-mono text-white/40">
                         <Price amount={regularCasePrice * quantity} presentation="badge" />

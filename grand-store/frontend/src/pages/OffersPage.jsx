@@ -5,19 +5,13 @@ import {
   ShoppingBag,
   Heart,
   Sparkles,
-  Clock,
   ShieldCheck,
   Truck,
   ArrowRight,
-  Tag,
-  Check,
   Eye,
   X,
-  Flame,
   Award,
-  Wine,
   Percent,
-  Search,
   ChevronRight
 } from "lucide-react";
 import Price from "../components/ui/Price";
@@ -26,183 +20,44 @@ import { resolveImageUrl } from "../utils/imageUtils";
 import SEO from "../components/SEO";
 import api from "../api";
 
-// Exactly 6 premier products seeded directly from whiskyshop (whiskyshop.co.za)
-const SEEDED_OFFER_PRODUCTS = [
-  {
-    id: "ws-ballantines-21",
-    _id: "6acf704deea6503535645cd0",
-    slug: "ballantines-21-year-old-blended-scotch-whisky-750ml",
-    name: "Ballantine's 21 Year Old Blended Scotch Whisky 750ml",
-    brand: "Ballantine's",
-    category: "Whisky",
-    subcategory: "Blended Scotch Whisky",
-    country: "Scotland",
-    region: "Dumbarton & Speyside",
-    size: "750ml",
-    abv: "40%",
-    price: 3990,
-    originalPrice: 4499,
-    savings: 509,
-    discountPercent: 11,
-    stock: 12,
-    badge: "VAULT SELECTION • 11% OFF",
-    offerTag: "PRESTIGE SCOTCH",
-    barcode: "5000299223017",
-    barcodeImage: "https://barcodeapi.org/api/128/5000299223017",
-    image: "https://res.cloudinary.com/oioqrgj0/image/upload/v1792576615/grandstore-uploads/products/offers/ballantines-21-year-old-blended-scotch-whisky-750ml.jpg",
-    shortDescription: "Aged for a minimum of 21 years in hand-selected European and American oak casks. Velvety smooth, opulent texture, and timeless complexity crafted by Master Blender Sandy Hyslop.",
-    tastingNotes: ["Wild Heather Honey", "Ripe Orchard Apples", "Liquorice", "Subtle Oak Smoke", "Vanilla Cream"],
-    flavorProfile: ["Honeyed", "Orchard Fruits", "Liquorice", "Subtle Oak Spice"],
-    foodPairing: ["Dark Chocolate Truffles", "Seared Venison", "Aged Gouda"],
-    allocationRemaining: 7,
-    filterCategory: "scotch"
-  },
-  {
-    id: "ws-jack-daniels-single-barrel-rye",
-    _id: "6acf704eeea6503535645cdb",
-    slug: "jack-daniels-single-barrel-rye-green-label-750ml",
-    name: "Jack Daniel's Single Barrel Rye Green Label 750ml",
-    brand: "Jack Daniel's",
-    category: "Whiskey",
-    subcategory: "Tennessee Straight Rye Whiskey",
-    country: "United States",
-    region: "Lynchburg, Tennessee",
-    size: "750ml",
-    abv: "47%",
-    price: 2890,
-    originalPrice: 3250,
-    savings: 360,
-    discountPercent: 11,
-    stock: 10,
-    badge: "SINGLE BARREL RESERVE • 11% OFF",
-    offerTag: "LIMITED RYE",
-    barcode: "082184002610",
-    barcodeImage: "https://barcodeapi.org/api/128/082184002610",
-    image: "https://res.cloudinary.com/oioqrgj0/image/upload/v1792576616/grandstore-uploads/products/offers/jack-daniels-single-barrel-rye-green-label-750ml.jpg",
-    shortDescription: "Drawn from individual hand-selected barrels rested in the highest lofts of the Lynchburg barrelhouses. Crafted from a 70% rye grain bill with charcoal-mellowed warmth.",
-    tastingNotes: ["Bold Rye Pepper", "Ripe Dried Peach", "Toasted Oak Spice", "Caramel Maple", "Warm Vanilla"],
-    flavorProfile: ["Rye Spice", "Caramelized Sugar", "Oak Depth"],
-    foodPairing: ["Smoked Barbecue Brisket", "Caramelized Pecans", "Aged Cheddar"],
-    allocationRemaining: 4,
-    filterCategory: "american"
-  },
-  {
-    id: "ws-dimple-15-blended-scotch",
-    _id: "6acf704eeea6503535645ce1",
-    slug: "dimple-15-year-old-blended-scotch-whisky-750ml",
-    name: "Dimple 15 Year Old De Luxe Scotch Whisky 750ml",
-    brand: "Dimple",
-    category: "Whisky",
-    subcategory: "De Luxe Blended Scotch Whisky",
-    country: "Scotland",
-    region: "Markinch, Fife",
-    size: "750ml",
-    abv: "40%",
-    price: 950,
-    originalPrice: 1150,
-    savings: 200,
-    discountPercent: 17,
-    stock: 20,
-    badge: "HERITAGE DECANTER • 17% OFF",
-    offerTag: "15 YEAR AGED",
-    barcode: "5000267014203",
-    barcodeImage: "https://barcodeapi.org/api/128/5000267014203",
-    image: "https://res.cloudinary.com/oioqrgj0/image/upload/v1792576617/grandstore-uploads/products/offers/dimple-15-year-old-de-luxe-scotch-whisky-750ml.jpg",
-    shortDescription: "From the historic House of Haig, bottled in the world-famous wire-pinched decanter. A 15-year maturation marrying Glenkinchie malt with rich low-land grains.",
-    tastingNotes: ["Warm Butter Toffee", "Heather Honey Malt", "Gentle Peat Smoke", "Dried Apricot", "Mellow Oak"],
-    flavorProfile: ["Mellow & Complex", "Honey & Peat", "Toffee"],
-    foodPairing: ["Stilton Blue Cheese", "Roast Scottish Lamb", "Traditional Shortbread"],
-    allocationRemaining: 9,
-    filterCategory: "scotch"
-  },
-  {
-    id: "ws-dassai-45-sake",
-    _id: "6acf69df415867e1d2b89cd2",
-    slug: "dassai-45-junmai-daiginjo-sake-720ml",
-    name: "Dassai 45 Junmai Daiginjo Sake 720ml",
-    brand: "Dassai",
-    category: "Sake",
-    subcategory: "Craft Junmai Daiginjo",
-    country: "Japan",
-    region: "Yamaguchi Prefecture",
-    size: "720ml",
-    abv: "16%",
-    price: 820,
-    originalPrice: 980,
-    savings: 160,
-    discountPercent: 16,
-    stock: 15,
-    badge: "JAPANESE CRAFT • 16% OFF",
-    offerTag: "DAIGINJO MASTERPIECE",
-    barcode: "4935819140450",
-    barcodeImage: "https://barcodeapi.org/api/128/4935819140450",
-    image: "https://res.cloudinary.com/oioqrgj0/image/upload/v1792570282/grandstore-uploads/products/sake/dassai-45-junmai-daiginjo-sake-720ml.jpg",
-    shortDescription: "Yamada Nishiki rice polished down to 45%. Delivers an ethereal melon and white peach bouquet with a velvety delicacy and refreshing silky mineral finish.",
-    tastingNotes: ["White Peach", "Lush Honeydew", "Delicate Jasmine", "Steamed Polished Rice", "Clean Spring Mineral"],
-    flavorProfile: ["Floral & Fruity", "Silky Smooth", "Refreshing Finish"],
-    foodPairing: ["Fresh Sashimi", "Pacific Oysters", "Steamed Turbot", "Light Tempura"],
-    allocationRemaining: 6,
-    filterCategory: "sake"
-  },
-  {
-    id: "ws-ballantines-hardfired",
-    _id: "6acf704deea6503535645ccf",
-    slug: "ballantines-hard-fired-blended-scotch-whisky-1l",
-    name: "Ballantine's Hard Fired Blended Scotch Whisky 1L",
-    brand: "Ballantine's",
-    category: "Whisky",
-    subcategory: "Blended Scotch Whisky",
-    country: "Scotland",
-    region: "Scotland",
-    size: "1.0L",
-    abv: "40%",
-    price: 490,
-    originalPrice: 590,
-    savings: 100,
-    discountPercent: 17,
-    stock: 28,
-    badge: "DOUBLE CHARRED 1L • 17% OFF",
-    offerTag: "1-LITRE VALUE",
-    barcode: "5000299607145",
-    barcodeImage: "https://barcodeapi.org/api/128/5000299607145",
-    image: "https://res.cloudinary.com/oioqrgj0/image/upload/v1792576618/grandstore-uploads/products/offers/ballantines-hard-fired-blended-scotch-whisky-1l.jpg",
-    shortDescription: "Finished in bespoke double-charred hard-fired American oak casks. Unlocks rich toasted wood sugars, creamy custard vanilla, and a veil of aromatic sweet smoke.",
-    tastingNotes: ["Charred American Oak", "Vanilla Toffee", "Sweet Campfire Smoke", "Caramelized Pear", "Toasted Coconut"],
-    flavorProfile: ["Charred Oak", "Vanilla Toffee", "Sweet Smoke"],
-    foodPairing: ["Smoked Barbecue Brisket", "Caramelized Pecans", "Aged Cheddar"],
-    allocationRemaining: 14,
-    filterCategory: "scotch"
-  },
-  {
-    id: "ws-jack-daniels-gentleman-jack",
-    _id: "6acf704eeea6503535645cdd",
-    slug: "gentleman-jack-rare-double-mellowed-tennessee-whiskey-750ml",
-    name: "Gentleman Jack Rare Double-Mellowed Tennessee Whiskey 750ml",
-    brand: "Jack Daniel's",
-    category: "Whiskey",
-    subcategory: "Double Charcoal Mellowed",
-    country: "United States",
-    region: "Lynchburg, Tennessee",
-    size: "750ml",
-    abv: "40%",
-    price: 580,
-    originalPrice: 690,
-    savings: 110,
-    discountPercent: 16,
-    stock: 30,
-    badge: "DOUBLE MELLOWED • 16% OFF",
-    offerTag: "PREMIUM MELLOW",
-    barcode: "082184038749",
-    barcodeImage: "https://barcodeapi.org/api/128/082184038749",
-    image: "https://res.cloudinary.com/oioqrgj0/image/upload/v1792576619/grandstore-uploads/products/offers/gentleman-jack-rare-double-mellowed-tennessee-whiskey-750ml.jpg",
-    shortDescription: "The only whiskey in the world charcoal-mellowed twice: once before entering the barrel and again after maturation, delivering an exceptionally smooth, refined finish.",
-    tastingNotes: ["Caramelized Sugar", "Maple Syrup", "Warm Silk Vanilla", "Crisp Red Apple", "Soft Oak Spice"],
-    flavorProfile: ["Exceptionally Smooth", "Honeyed Vanilla", "Maple Finish"],
-    foodPairing: ["Glazed Pork Chops", "Charcuterie Board", "Dark Chocolate Truffles"],
-    allocationRemaining: 11,
-    filterCategory: "american"
-  }
-];
+const normalizeWebsiteOffer = (p) => {
+  const originalPrice = Number(p?.price) || 0;
+  const offerPrice = Number(p?.offer_price) || 0;
+  const savings = Math.max(0, originalPrice - offerPrice);
+  const discountPercent =
+    originalPrice > 0 ? Math.max(1, Math.round((savings / originalPrice) * 100)) : 0;
+  const category = String(p?.category || p?.type || "Cellar").trim();
+
+  return {
+    ...p,
+    id: p?.id || p?._id,
+    _id: p?._id || p?.id,
+    name: p?.name || p?.title || "Luxury Selection",
+    brand: p?.brand || p?.storeName || category,
+    category,
+    subcategory: p?.subcategory || p?.identity?.style || "",
+    country: p?.country || p?.identity?.origin || "South Africa",
+    size: p?.size || p?.identity?.bottleSize || p?.options?.[0] || "750ml",
+    abv: p?.identity?.abv || p?.abv || "",
+    price: offerPrice,
+    originalPrice,
+    offer_price: offerPrice,
+    offer_active: true,
+    savings,
+    discountPercent,
+    barcode: p?.barcode || p?.identity?.barcode || "",
+    barcodeImage: p?.barcodeImage || p?.identity?.barcodeImage || "",
+    image:
+      (Array.isArray(p?.images) && p.images[0]) ||
+      p?.image ||
+      (Array.isArray(p?.gallery) && p.gallery[0]) ||
+      "",
+    shortDescription: p?.description || "",
+    tastingNotes: Array.isArray(p?.tastingNotes) ? p.tastingNotes : [],
+    foodPairing: Array.isArray(p?.foodPairing) ? p.foodPairing : [],
+    filterCategory: category.toLowerCase(),
+  };
+};
 
 export default function OffersPage({ onAdd, onWish, onCompare, onNotify }) {
   const navigate = useNavigate();
@@ -212,36 +67,14 @@ export default function OffersPage({ onAdd, onWish, onCompare, onNotify }) {
   const [sortBy, setSortBy] = useState("featured");
   const [quickViewProduct, setQuickViewProduct] = useState(null);
   const [addedItemIds, setAddedItemIds] = useState(new Set());
-  const [offerProducts, setOfferProducts] = useState(SEEDED_OFFER_PRODUCTS);
+  const [offerProducts, setOfferProducts] = useState([]);
+  const [loading, setLoading] = useState(true);
 
-  // Time remaining countdown simulation (hours, minutes, seconds)
-  const [timeLeft, setTimeLeft] = useState({
-    hours: 28,
-    minutes: 42,
-    seconds: 19
-  });
-
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setTimeLeft((prev) => {
-        if (prev.seconds > 0) {
-          return { ...prev, seconds: prev.seconds - 1 };
-        } else if (prev.minutes > 0) {
-          return { ...prev, minutes: prev.minutes - 1, seconds: 59 };
-        } else if (prev.hours > 0) {
-          return { hours: prev.hours - 1, minutes: 59, seconds: 59 };
-        }
-        return { hours: 24, minutes: 0, seconds: 0 };
-      });
-    }, 1000);
-    return () => clearInterval(timer);
-  }, []);
-
-  // Sync with live DB products if available to enrich IDs / real-time stock
   useEffect(() => {
     let isMounted = true;
-    const enrichFromLiveCatalog = async () => {
+    const loadLiveOffers = async () => {
       try {
+        setLoading(true);
         const res = await api.get("/products");
         const liveCatalog = Array.isArray(res.data)
           ? res.data
@@ -249,34 +82,27 @@ export default function OffersPage({ onAdd, onWish, onCompare, onNotify }) {
           ? res.data.data
           : [];
 
-        if (liveCatalog.length > 0 && isMounted) {
-          setOfferProducts((prevOffers) =>
-            prevOffers.map((offer) => {
-              const liveMatch = liveCatalog.find(
-                (p) =>
-                  p.slug === offer.slug ||
-                  p.id === offer.id ||
-                  (p.barcode && p.barcode === offer.barcode)
-              );
-              if (liveMatch) {
-                return {
-                  ...offer,
-                  _id: liveMatch._id || offer._id,
-                  id: liveMatch.id || offer.id,
-                  slug: liveMatch.slug || offer.slug,
-                  stock: liveMatch.stock ?? offer.stock,
-                  image: liveMatch.image || offer.image,
-                };
-              }
-              return offer;
-            })
-          );
+        if (isMounted) {
+          const activeOffers = liveCatalog
+            .filter(
+              (p) =>
+                p?.offer_active === true &&
+                Number(p?.offer_price) > 0 &&
+                Number(p?.price) > 0 &&
+                Number(p.offer_price) < Number(p.price) &&
+                (!p?.vendorId || p?.approvalStatus === "approved")
+            )
+            .map(normalizeWebsiteOffer)
+            .sort((a, b) => b.discountPercent - a.discountPercent);
+          setOfferProducts(activeOffers);
         }
       } catch (e) {
-        // Fallback to static high-fidelity definition
+        if (isMounted) setOfferProducts([]);
+      } finally {
+        if (isMounted) setLoading(false);
       }
     };
-    enrichFromLiveCatalog();
+    loadLiveOffers();
     return () => {
       isMounted = false;
     };
@@ -330,6 +156,22 @@ export default function OffersPage({ onAdd, onWish, onCompare, onNotify }) {
     }
   };
 
+  const categoryTabs = useMemo(() => {
+    const counts = new Map();
+    offerProducts.forEach((p) => {
+      const label = p.category || "Cellar";
+      counts.set(label, (counts.get(label) || 0) + 1);
+    });
+    return [
+      { id: "all", label: "All Offers", count: offerProducts.length },
+      ...[...counts.entries()].map(([label, count]) => ({
+        id: label.toLowerCase(),
+        label,
+        count,
+      })),
+    ];
+  }, [offerProducts]);
+
   const filteredProducts = useMemo(() => {
     let result = [...offerProducts];
 
@@ -353,8 +195,8 @@ export default function OffersPage({ onAdd, onWish, onCompare, onNotify }) {
   return (
     <div className="min-h-screen bg-[#070707] text-[#eee8dd] font-sans selection:bg-[#c9a35b] selection:text-black">
       <SEO
-        title="Exclusive Cellar Offers | Whiskyshop Selection"
-        description="Limited-allocation promotional pricing on authentic Scottish blends, single-barrel American whiskeys, and Japanese craft sake sourced from Whiskyshop. Guaranteed genuine provenance."
+        title="Exclusive Cellar Offers | The Grand Store"
+        description="Live promotional pricing curated directly from The Grand Store cellar vault."
         url="/offers"
       />
 
@@ -372,66 +214,30 @@ export default function OffersPage({ onAdd, onWish, onCompare, onNotify }) {
           <ChevronRight size={12} className="text-stone-600" />
           <Link to="/shop" className="hover:text-white transition-colors">Cellar</Link>
           <ChevronRight size={12} className="text-stone-600" />
-          <span className="text-[#eee8dd]">Whiskyshop Exclusive Offers</span>
+          <span className="text-[#eee8dd]">Exclusive Offers</span>
         </nav>
 
         {/* Hero Section */}
-        <header className="text-center max-w-3xl mx-auto mb-14">
+        <header className="text-center max-w-3xl mx-auto mb-12">
           <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#c9a35b]/10 border border-[#c9a35b]/30 text-[#c9a35b] text-xs font-semibold tracking-[0.25em] uppercase mb-5 backdrop-blur-sm shadow-[0_0_20px_rgba(201,163,91,0.15)]">
-            <Sparkles size={14} className="animate-pulse" />
-            <span>Whiskyshop Allocated Selections</span>
+            <Sparkles size={14} />
+            <span>Curated Cellar Privileges</span>
           </div>
 
           <h1 className="text-4xl sm:text-5xl md:text-6xl font-serif text-[#eee8dd] tracking-tight mb-5 leading-[1.1]">
             Prestige Spirits <span className="italic font-light text-[#c9a35b]">Promotional Offers</span>
           </h1>
 
-          <p className="text-base sm:text-lg text-stone-300/80 leading-relaxed max-w-2xl mx-auto font-light mb-8">
-            Six exceptional bottles hand-selected from our verified Whiskyshop import allocations. Featuring rare 21-year aged Scotch, single-barrel Tennessee rye, and artisanal Japanese Junmai Daiginjo at limited promotional valuations.
+          <p className="text-base sm:text-lg text-stone-300/80 leading-relaxed max-w-2xl mx-auto font-light">
+            Selected releases available at limited member offer pricing directly from The Grand Store cellar.
           </p>
-
-          {/* Allocation Window Bar */}
-          <div className="bg-gradient-to-r from-stone-900/90 via-stone-900/60 to-stone-900/90 border border-[#c9a35b]/25 rounded-xl p-4 sm:p-5 backdrop-blur-md shadow-2xl flex flex-col sm:flex-row items-center justify-between gap-4">
-            <div className="flex items-center gap-3 text-left">
-              <div className="w-10 h-10 rounded-lg bg-[#c9a35b]/15 border border-[#c9a35b]/30 flex items-center justify-center text-[#c9a35b]">
-                <Clock size={20} className="animate-spin" style={{ animationDuration: "12s" }} />
-              </div>
-              <div>
-                <p className="text-xs uppercase tracking-[0.15em] text-[#c9a35b] font-mono font-semibold">Allocation Window</p>
-                <p className="text-sm text-stone-300 font-light">Direct Whiskyshop bond releases at active offer prices</p>
-              </div>
-            </div>
-
-            {/* Live Countdown Clock */}
-            <div className="flex items-center gap-2 sm:gap-3 font-mono">
-              <div className="bg-black/60 border border-stone-800 rounded px-2.5 py-1.5 text-center min-w-[54px]">
-                <span className="text-lg font-bold text-[#c9a35b]">{String(timeLeft.hours).padStart(2, "0")}</span>
-                <span className="block text-[9px] uppercase tracking-wider text-stone-400">Hours</span>
-              </div>
-              <span className="text-[#c9a35b] font-bold text-lg">:</span>
-              <div className="bg-black/60 border border-stone-800 rounded px-2.5 py-1.5 text-center min-w-[54px]">
-                <span className="text-lg font-bold text-[#c9a35b]">{String(timeLeft.minutes).padStart(2, "0")}</span>
-                <span className="block text-[9px] uppercase tracking-wider text-stone-400">Mins</span>
-              </div>
-              <span className="text-[#c9a35b] font-bold text-lg">:</span>
-              <div className="bg-black/60 border border-stone-800 rounded px-2.5 py-1.5 text-center min-w-[54px]">
-                <span className="text-lg font-bold text-[#c9a35b]">{String(timeLeft.seconds).padStart(2, "0")}</span>
-                <span className="block text-[9px] uppercase tracking-wider text-stone-400">Secs</span>
-              </div>
-            </div>
-          </div>
         </header>
 
         {/* Filters and Controls */}
         <div className="flex flex-col md:flex-row items-center justify-between gap-4 mb-10 pb-6 border-b border-stone-800/80">
           {/* Category Tabs */}
           <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
-            {[
-              { id: "all", label: "All Offers", count: 6 },
-              { id: "scotch", label: "Blended Scotch", count: 3 },
-              { id: "american", label: "American Whiskey", count: 2 },
-              { id: "sake", label: "Craft Sake", count: 1 }
-            ].map((tab) => (
+            {categoryTabs.map((tab) => (
               <button
                 key={tab.id}
                 onClick={() => setActiveCategory(tab.id)}
@@ -459,9 +265,9 @@ export default function OffersPage({ onAdd, onWish, onCompare, onNotify }) {
               onChange={(e) => setSortBy(e.target.value)}
               className="bg-stone-900 border border-stone-800 text-stone-200 text-xs px-3 py-2 rounded-lg focus:outline-none focus:border-[#c9a35b] cursor-pointer"
             >
-              <option value="featured">Featured Allocation</option>
+              <option value="featured">Highest % Discount</option>
               <option value="discount">Highest % Discount</option>
-              <option value="savings">Greatest Rand Savings</option>
+              <option value="savings">Greatest Savings</option>
               <option value="price-low">Price: Low to High</option>
               <option value="price-high">Price: High to Low</option>
             </select>
@@ -469,6 +275,27 @@ export default function OffersPage({ onAdd, onWish, onCompare, onNotify }) {
         </div>
 
         {/* 5-Column Products Grid */}
+        {loading ? (
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 mb-16">
+            {[1, 2, 3, 4, 5].map((n) => (
+              <div key={n} className="h-80 rounded-xl bg-stone-900/50 border border-stone-800/60 animate-pulse" />
+            ))}
+          </div>
+        ) : filteredProducts.length === 0 ? (
+          <div className="bg-stone-950/80 border border-stone-800/80 rounded-2xl p-12 text-center mb-16">
+            <h3 className="font-serif text-2xl text-[#eee8dd] mb-2">No Active Cellar Offers Right Now</h3>
+            <p className="text-sm text-stone-400 font-light max-w-md mx-auto mb-6">
+              Bottles assigned an Offer Price in Admin will automatically appear here with their savings.
+            </p>
+            <Link
+              to="/shop"
+              className="inline-flex items-center gap-2 px-6 py-3 bg-[#c9a35b] hover:bg-[#dfb76c] text-black rounded-lg text-xs font-bold tracking-[0.18em] uppercase transition-colors"
+            >
+              <span>Browse All Bottles</span>
+              <ArrowRight size={14} />
+            </Link>
+          </div>
+        ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-5 gap-3 sm:gap-3.5 lg:gap-4 mb-16">
           {filteredProducts.map((product, index) => {
             const isAdded = addedItemIds.has(product.id);
@@ -494,7 +321,7 @@ export default function OffersPage({ onAdd, onWish, onCompare, onNotify }) {
                       {product.discountPercent}% OFF
                     </span>
                     <span className="text-[9px] font-mono text-[#c9a35b]/90 font-medium tracking-wide">
-                      SAVE R {product.savings}
+                      SAVE <Price amount={product.savings} presentation="badge" />
                     </span>
                   </div>
 
@@ -562,19 +389,21 @@ export default function OffersPage({ onAdd, onWish, onCompare, onNotify }) {
                     <span className="px-1.5 py-0.5 rounded bg-black/40 border border-stone-800/80 truncate">
                       {product.country}
                     </span>
-                    <span className="px-1.5 py-0.5 rounded bg-black/40 border border-stone-800/80 shrink-0">
-                      ABV {product.abv}
-                    </span>
+                    {product.abv ? (
+                      <span className="px-1.5 py-0.5 rounded bg-black/40 border border-stone-800/80 shrink-0">
+                        ABV {product.abv}
+                      </span>
+                    ) : null}
                   </div>
 
-                  {/* Pricing Box */}
+                  {/* Pricing Box (Offer price first, crossed-out original price beside it) */}
                   <div className="mt-auto pt-2 border-t border-stone-800/80 flex items-baseline justify-between mb-2.5">
-                    <div className="flex items-baseline gap-2">
-                      <span className="text-[11px] text-stone-400 line-through font-sans opacity-70">
-                        <Price amount={product.originalPrice} />
-                      </span>
+                    <div className="flex items-baseline gap-2 flex-wrap">
                       <span className="text-lg sm:text-xl font-sans font-bold text-[#c9a35b] tracking-tight">
                         <Price amount={product.price} />
+                      </span>
+                      <span className="text-[11px] text-stone-400 line-through font-sans opacity-70">
+                        <Price amount={product.originalPrice} />
                       </span>
                     </div>
                   </div>
@@ -617,6 +446,7 @@ export default function OffersPage({ onAdd, onWish, onCompare, onNotify }) {
             );
           })}
         </div>
+        )}
 
         {/* Confidence & Provenance Banner */}
         <section className="bg-gradient-to-r from-stone-950 via-stone-900 to-stone-950 border border-stone-800 rounded-2xl p-8 mb-16 shadow-2xl">
@@ -716,19 +546,21 @@ export default function OffersPage({ onAdd, onWish, onCompare, onNotify }) {
                     />
                   </div>
                   {/* Digital Barcode Preview */}
-                  <div className="w-full bg-white/95 rounded p-3 text-center text-black">
-                    <p className="text-[9px] uppercase font-mono tracking-widest text-stone-600 mb-1">
-                      EAN-13 Authenticated Barcode
-                    </p>
-                    <img
-                      src={quickViewProduct.barcodeImage}
-                      alt={`Barcode ${quickViewProduct.barcode}`}
-                      className="h-10 mx-auto object-contain"
-                    />
-                    <p className="text-xs font-mono font-bold tracking-widest text-stone-900 mt-1">
-                      {quickViewProduct.barcode}
-                    </p>
-                  </div>
+                  {quickViewProduct.barcodeImage ? (
+                    <div className="w-full bg-white/95 rounded p-3 text-center text-black">
+                      <p className="text-[9px] uppercase font-mono tracking-widest text-stone-600 mb-1">
+                        EAN-13 Authenticated Barcode
+                      </p>
+                      <img
+                        src={quickViewProduct.barcodeImage}
+                        alt={`Barcode ${quickViewProduct.barcode}`}
+                        className="h-10 mx-auto object-contain"
+                      />
+                      <p className="text-xs font-mono font-bold tracking-widest text-stone-900 mt-1">
+                        {quickViewProduct.barcode}
+                      </p>
+                    </div>
+                  ) : null}
                 </div>
 
                 {/* Right Column: Spirit Details */}
@@ -749,40 +581,46 @@ export default function OffersPage({ onAdd, onWish, onCompare, onNotify }) {
                       <Price amount={quickViewProduct.originalPrice} />
                     </span>
                     <span className="text-xs text-emerald-400 font-sans font-semibold ml-auto">
-                      Save R{quickViewProduct.savings}
+                      Save <Price amount={quickViewProduct.savings} presentation="badge" />
                     </span>
                   </div>
 
-                  <p className="text-xs text-stone-300 leading-relaxed font-light mb-4">
-                    {quickViewProduct.shortDescription}
-                  </p>
+                  {quickViewProduct.shortDescription ? (
+                    <p className="text-xs text-stone-300 leading-relaxed font-light mb-4">
+                      {quickViewProduct.shortDescription}
+                    </p>
+                  ) : null}
 
                   {/* Tasting Profile */}
-                  <div className="mb-4">
-                    <h5 className="text-[11px] font-mono uppercase tracking-wider text-stone-400 mb-2">
-                      Tasting Notes & Palate
-                    </h5>
-                    <div className="flex flex-wrap gap-1.5">
-                      {quickViewProduct.tastingNotes.map((note, idx) => (
-                        <span
-                          key={idx}
-                          className="text-[11px] px-2.5 py-1 rounded bg-stone-900 border border-stone-800 text-stone-200 font-mono"
-                        >
-                          {note}
-                        </span>
-                      ))}
+                  {quickViewProduct.tastingNotes?.length > 0 && (
+                    <div className="mb-4">
+                      <h5 className="text-[11px] font-mono uppercase tracking-wider text-stone-400 mb-2">
+                        Tasting Notes & Palate
+                      </h5>
+                      <div className="flex flex-wrap gap-1.5">
+                        {quickViewProduct.tastingNotes.map((note, idx) => (
+                          <span
+                            key={idx}
+                            className="text-[11px] px-2.5 py-1 rounded bg-stone-900 border border-stone-800 text-stone-200 font-mono"
+                          >
+                            {note}
+                          </span>
+                        ))}
+                      </div>
                     </div>
-                  </div>
+                  )}
 
                   {/* Food Pairing */}
-                  <div className="mb-6">
-                    <h5 className="text-[11px] font-mono uppercase tracking-wider text-stone-400 mb-1.5">
-                      Sommelier Food Pairing
-                    </h5>
-                    <p className="text-xs text-stone-300">
-                      {quickViewProduct.foodPairing.join(" • ")}
-                    </p>
-                  </div>
+                  {quickViewProduct.foodPairing?.length > 0 && (
+                    <div className="mb-6">
+                      <h5 className="text-[11px] font-mono uppercase tracking-wider text-stone-400 mb-1.5">
+                        Sommelier Food Pairing
+                      </h5>
+                      <p className="text-xs text-stone-300">
+                        {quickViewProduct.foodPairing.join(" • ")}
+                      </p>
+                    </div>
+                  )}
 
                   {/* Modal CTA */}
                   <div className="mt-auto pt-4 border-t border-stone-800 flex items-center gap-3">
